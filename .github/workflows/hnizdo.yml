@@ -16,7 +16,7 @@ on:
     paths: ["config/**", "inbox/**", "web/**", "backend/**", ".github/workflows/**"]
 
 concurrency:
-  group: hnizdo
+  group: hnizdo-${{ inputs.mode == 'test-email' && 'test' || 'main' }}
   cancel-in-progress: false
 
 permissions:
@@ -25,7 +25,37 @@ permissions:
   id-token: write
 
 jobs:
+  test-email:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'test-email'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MAIL_TO: ${{ secrets.MAIL_TO }}
+      SMTP_HOST: ${{ secrets.SMTP_HOST }}
+      SMTP_PORT: ${{ secrets.SMTP_PORT }}
+      SMTP_TLS: ${{ secrets.SMTP_TLS }}
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASS: ${{ secrets.SMTP_PASS }}
+      SMTP_FROM: ${{ secrets.SMTP_USER }}
+      PYTHONPATH: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - name: Kontrola nastavení
+        run: |
+          for v in MAIL_TO SMTP_HOST SMTP_PORT SMTP_TLS SMTP_USER SMTP_PASS; do
+            if [ -n "${!v}" ]; then echo "$v: nastaveno"; else echo "::error::Chybí secret $v"; fi
+          done
+      - name: Zkušební e-mail
+        run: python -c "from hnizdo import report, config; import os; print('server', config.SMTP_HOST, config.SMTP_PORT, config.SMTP_TLS); report.send_test(os.environ['MAIL_TO']); print('odesláno')"
+
   run:
+    if: github.event_name != 'workflow_dispatch' || inputs.mode != 'test-email'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     environment:
@@ -75,10 +105,6 @@ jobs:
         if: env.MODE == 'full' || env.MODE == 'report'
         run: |
           if [ -n "$SMTP_HOST" ] && [ -n "$MAIL_TO" ]; then python -m hnizdo report ${{ env.MODE == 'report' && '--force' || '' }}; else echo "SMTP není nastavené (Secrets) – reporty se neposílají"; fi
-
-      - name: Zkušební e-mail
-        if: env.MODE == 'test-email'
-        run: python -c "from hnizdo import report; import os; report.send_test(os.environ['MAIL_TO']); print('odesláno')"
 
       - name: Uložit databázi
         if: always()
