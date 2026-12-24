@@ -13,7 +13,7 @@ on:
         default: full
   push:
     branches: [main]
-    paths: ["config/**", "inbox/**", "web/**", "backend/**", ".github/workflows/**"]
+    paths: ["config/**", "inbox/**", "web/**", "backend/**"]
 
 concurrency:
   group: hnizdo-${{ inputs.mode == 'test-email' && 'test' || 'main' }}
@@ -52,7 +52,18 @@ jobs:
             if [ -n "${!v}" ]; then echo "$v: nastaveno"; else echo "::error::Chybí secret $v"; fi
           done
       - name: Zkušební e-mail
-        run: python -c "from hnizdo import report, config; import os; print('server', config.SMTP_HOST, config.SMTP_PORT, config.SMTP_TLS); report.send_test(os.environ['MAIL_TO']); print('odesláno')"
+        shell: python
+        run: |
+          import os, sys
+          sys.path.insert(0, "backend")
+          from hnizdo import report, config
+          print("::notice::Server", config.SMTP_HOST, "port", config.SMTP_PORT, "šifrování", config.SMTP_TLS)
+          try:
+              report.send_test(os.environ["MAIL_TO"])
+              print("::notice::Zkušební e-mail odeslán")
+          except Exception as e:
+              print(f"::error::Odeslání selhalo: {type(e).__name__}: {e}")
+              sys.exit(1)
 
   run:
     if: github.event_name != 'workflow_dispatch' || inputs.mode != 'test-email'
