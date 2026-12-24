@@ -61,6 +61,7 @@ def _too_old(ad, cutoff):
 def scrape_source(name, offers=None, cats=None, limit=None):
     s = scrapers.get(name)
     started, found, new, old_n, err, fails, errs = db.now(), 0, 0, 0, None, 0, []
+    nopos = abroad = known = 0
     cutoff = (dt.date.today() - dt.timedelta(days=config.MAX_AGE_DAYS)).isoformat()
     STATUS["active"][name] = 0
     try:
@@ -87,7 +88,7 @@ def scrape_source(name, offers=None, cats=None, limit=None):
                         unchanged = bool(old) and money.code(raw.get("currency")) == (old_d.get("cur") or "CZK") \
                             and to_int(raw.get("price")) == (old_d.get("priceOrig") if old_d.get("cur") else old["price"])
                         if old and old["detail_done"] and (raw.get("_needs_detail") or unchanged):
-                            db.touch(key); streak = 0; continue
+                            db.touch(key); streak = 0; known += 1; continue
                         if config.REGIONS and not old and (raw.get("lat") or raw.get("psc") or raw.get("locality")):
                             probe = finalize(dict(raw))      # kraj zjistitelný už z výpisu → zbytečný detail vynechat
                             if probe.get("kraj") and probe["kraj"] not in config.REGIONS:
@@ -116,8 +117,10 @@ def scrape_source(name, offers=None, cats=None, limit=None):
                         ad.pop("_needs_detail", None)
                         ad = money.apply(finalize(_from_title(ad)))
                         if not ad.get("cat") or not ad.get("lat") or not ad.get("town"):
+                            nopos += 1
                             continue          # bez určitelné polohy
                         if not ad.get("approx") and not money.in_cz(ad["lat"], ad["lon"]):
+                            abroad += 1
                             continue          # nemovitost v zahraničí (např. Bavorsko u hranic)
                         if config.REGIONS and ad.get("kraj") not in config.REGIONS:
                             continue
@@ -145,6 +148,9 @@ def scrape_source(name, offers=None, cats=None, limit=None):
         errs.append(str(e)); log.exception("Zdroj %s selhal", name)
     finally:
         errs += s.warnings
+        if found >= 50 and new == 0 and not known:
+            errs.append(f"nic nového neuloženo – z {found} prošlých: {old_n} starších než {config.MAX_AGE_DAYS} dní, "
+                        f"{nopos} bez určitelné obce, {abroad} v zahraničí")
         err = "; ".join(errs) or None
         db.log_run(name, started, found, new, err)
         STATUS["active"].pop(name, None)

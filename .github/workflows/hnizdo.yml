@@ -108,6 +108,15 @@ jobs:
         id: sync
         run: python -m hnizdo sync-config
 
+      - name: Silnice I.–III. třídy (jednou, pak výchozí data v repozitáři)
+        if: hashFiles('backend/mapdata/silnice.json') == ''
+        continue-on-error: true
+        run: |
+          python -c "from hnizdo import roads; import sys; sys.exit(0 if roads.build() else 1)"
+          cp backend/data/silnice.json backend/mapdata/silnice.json
+          git config user.name "hnizdo-bot"; git config user.email "actions@users.noreply.github.com"
+          git add backend/mapdata/silnice.json && git commit -m "Výchozí mapová data: silnice I.–III. třídy (ČÚZK)" && git pull --rebase && git push
+
       - name: Stažení inzerátů
         if: env.MODE == 'full' || steps.db.outputs.cache-matched-key == ''
         run: python -m hnizdo scrape

@@ -1,6 +1,6 @@
 # Hnízdo
 
-**Web:** https://zapek666.github.io/hnizdo/ – běží na GitHubu, otevřete odkudkoli (i z mobilu).
+**Web:** https://zapek666.github.io/Hnizdo/ – běží na GitHubu, otevřete odkudkoli (i z mobilu).
 
 ## Provoz na GitHubu
 
