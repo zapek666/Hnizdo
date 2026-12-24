@@ -1,0 +1,21 @@
+{
+  "categories": [
+    "dum",
+    "pozemek",
+    "chata"
+  ],
+  "offers": [
+    "prodej"
+  ],
+  "sources": [
+    "sreality",
+    "idnes",
+    "bezrealitky",
+    "ceskereality",
+    "ereality",
+    "bazos",
+    "realitymix"
+  ],
+  "max_age": 30,
+  "regions": []
+}
