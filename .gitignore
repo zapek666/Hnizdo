@@ -1,0 +1,6 @@
+.env
+backend/data/*.sqlite*
+backend/data/report-*.html
+backend/data/settings.json
+.venv/
+__pycache__/

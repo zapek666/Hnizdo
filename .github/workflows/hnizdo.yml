@@ -1,0 +1,108 @@
+# Hnízdo na GitHubu: stáhne inzeráty, pošle e-mailové reporty a zveřejní web na GitHub Pages.
+# Nastavení repozitáře: Settings → Pages → Source: GitHub Actions; Settings → Secrets and variables → Actions:
+#   MAIL_TO (kam chodí reporty), SMTP_HOST, SMTP_PORT, SMTP_TLS (ssl/starttls), SMTP_USER, SMTP_PASS
+name: Hnízdo
+
+on:
+  schedule:
+    - cron: "23 */4 * * *"          # každé 4 hodiny (čas UTC)
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "full = stáhnout inzeráty, web = jen obnovit web, report = poslat reporty, test-email = zkušební e-mail"
+        default: full
+  push:
+    branches: [main]
+    paths: ["config/**", "inbox/**", "web/**", "backend/**", ".github/workflows/**"]
+
+concurrency:
+  group: hnizdo
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      MODE: ${{ github.event_name == 'schedule' && 'full' || github.event_name == 'push' && 'web' || inputs.mode }}
+      HNIZDO_TIME_BUDGET_MIN: "200"
+      HNIZDO_APP_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+      MAIL_TO: ${{ secrets.MAIL_TO }}
+      SMTP_HOST: ${{ secrets.SMTP_HOST }}
+      SMTP_PORT: ${{ secrets.SMTP_PORT }}
+      SMTP_TLS: ${{ secrets.SMTP_TLS }}
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASS: ${{ secrets.SMTP_PASS }}
+      SMTP_FROM: ${{ secrets.SMTP_USER }}
+      PYTHONPATH: backend
+      TZ: Europe/Prague
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - run: pip install -r backend/requirements.txt
+
+      - name: Databáze z minulého běhu
+        uses: actions/cache/restore@v4
+        with:
+          path: backend/data/hnizdo.sqlite
+          key: hnizdo-db-${{ github.run_id }}
+          restore-keys: hnizdo-db-
+
+      - name: Nastavení, hledání a ruční importy
+        id: sync
+        run: python -m hnizdo sync-config
+
+      - name: Stažení inzerátů
+        if: env.MODE == 'full'
+        run: python -m hnizdo scrape
+
+      - name: E-mailové reporty
+        if: env.MODE == 'full' || env.MODE == 'report'
+        run: |
+          if [ -n "$SMTP_HOST" ] && [ -n "$MAIL_TO" ]; then python -m hnizdo report ${{ env.MODE == 'report' && '--force' || '' }}; else echo "SMTP není nastavené (Secrets) – reporty se neposílají"; fi
+
+      - name: Zkušební e-mail
+        if: env.MODE == 'test-email'
+        run: python -c "from hnizdo import report; import os; report.send_test(os.environ['MAIL_TO']); print('odesláno')"
+
+      - name: Uložit databázi
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: backend/data/hnizdo.sqlite
+          key: hnizdo-db-${{ github.run_id }}
+
+      - name: Smazat zpracované ruční importy
+        run: |
+          if [ -n "$(git status --porcelain inbox 2>/dev/null)" ]; then
+            git config user.name "hnizdo-bot"; git config user.email "actions@users.noreply.github.com"
+            git add -A inbox && git commit -m "Ruční importy zpracovány" && git push || true
+          fi
+
+      - name: Statický web
+        if: always()
+        run: python -m hnizdo export site
+
+      - uses: actions/upload-pages-artifact@v3
+        if: always()
+        with:
+          path: site
+
+      - name: Zveřejnit na GitHub Pages
+        id: deploy
+        if: always()
+        uses: actions/deploy-pages@v4

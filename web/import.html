@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Hnízdo – import stránky</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  body{font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:#f6f4ef;color:#1d2a25}
+  main{padding:22px 24px}
+  h1{font-size:17px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+  .logo{width:26px;height:26px;border-radius:7px;background:#0f5b45;display:grid;place-items:center;color:#fff;font-size:14px}
+  .box{background:#fff;border:1px solid #e3dfd5;border-radius:10px;padding:14px 16px}
+  .ok{color:#0f5b45;font-weight:600}.err{color:#d2553a;font-weight:600}
+  .muted{color:#6b756f;font-size:13px;margin-top:8px}
+  ul{margin:8px 0 0;padding-left:18px;font-size:13px}
+  .spin{display:inline-block;width:14px;height:14px;border:2px solid #cfd8d3;border-top-color:#0f5b45;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px;margin-right:6px}
+  @keyframes s{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<main>
+  <h1><span class="logo">H</span>Do Hnízda</h1>
+  <div class="box" id="msg"><span class="spin"></span>Čekám na stránku z prohlížeče…</div>
+  <div class="muted" id="hint">Okno se otevírá záložkou „Do Hnízda“ na stránce realitního serveru.</div>
+</main>
+<script src="static.js"></script>
+<script>
+  const ALLOWED = /^https:\/\/(www\.)?(reality\.idnes\.cz|ereality\.cz|realitymix\.cz|ceskereality\.cz)$/;
+  const msg = document.getElementById('msg'), hint = document.getElementById('hint');
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const W = { new: 'nové', price: 'změna ceny', same: 'beze změny', 'beze změny': 'už uložené', 'bez polohy': 'bez určitelné obce', 'zahraničí': 'v zahraničí' };
+  let done = false;
+  window.addEventListener('message', async e => {
+    if (done || !e.data || e.data.type !== 'hnizdo-import' || !ALLOWED.test(e.origin)) return;
+    done = true;
+    try { e.source.postMessage('hnizdo-ok', e.origin) } catch (_) {}
+    msg.innerHTML = '<span class="spin"></span>Ukládám…';
+    try {
+      const r = await fetch('/api/import-page', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: e.data.url, html: e.data.html }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || r.status);
+      if (d.queued) { msg.innerHTML = '<div class="ok">Odesláno na GitHub</div><div>Inzeráty se zpracují a na webu objeví asi za 3–5 minut.</div>'; hint.textContent = 'Okno se za chvíli zavře.'; setTimeout(() => window.close(), 4000); return }
+      if (!d.found) { msg.innerHTML = '<span class="err">Na stránce jsem nenašel žádný inzerát.</span>'; hint.textContent = 'Počkejte, až se stránka úplně načte (i fotky), a klikněte na záložku znovu.'; return }
+      const parts = Object.entries(d.stat).map(([k, v]) => `${v} ${W[k] || k}`).join(', ');
+      msg.innerHTML = `<div class="ok">${d.detail ? 'Inzerát uložen' : `Uloženo ${d.found} inzerátů z výpisu`}</div><div>${esc(parts)}</div>` +
+        (d.titles?.length ? `<ul>${d.titles.map(t => `<li>${esc(t)}</li>`).join('')}${d.found > 3 ? '<li>…</li>' : ''}</ul>` : '');
+      hint.textContent = d.detail
+        ? (d.exact ? 'S přesnou polohou z mapy inzerátu.' : 'Stránka neobsahuje GPS – poloha je podle obce.')
+        : 'Z výpisu je poloha jen podle obce. Přesnou doplníte, když otevřete detail inzerátu a kliknete na záložku znovu. Okno se za chvíli zavře.';
+      setTimeout(() => window.close(), d.detail ? 3500 : 6000);
+    } catch (err) {
+      msg.innerHTML = `<span class="err">Nepodařilo se uložit: ${esc(err.message)}</span>`;
+    }
+  });
+  setTimeout(() => { if (!done) hint.textContent = 'Nic nepřišlo. Otevřete stránku realitního serveru a klikněte tam na záložku „Do Hnízda“.' }, 8000);
+</script>
+</body>
+</html>

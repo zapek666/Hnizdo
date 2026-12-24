@@ -1,0 +1,86 @@
+"""iDNES Reality, České reality, eReality, RealityMix – HTML portály.
+Výpis: stránky s odkazy na detail (regulární výraz). Detail: obecný parser (nadpis, cena, GPS, tabulky parametrů, popis).
+Když server změní adresy, upravte jen slovník PORTALS – nic dalšího není potřeba."""
+import re
+from urllib.parse import urljoin
+from .base import Scraper, generic_detail
+from .. import config
+
+PORTALS = {
+    "idnes": {
+        "lists": {("prodej", "dum"): "https://reality.idnes.cz/s/prodej/domy/?page={p}",
+                  ("prodej", "pozemek"): "https://reality.idnes.cz/s/prodej/pozemky/?page={p}",
+                  ("prodej", "chata"): "https://reality.idnes.cz/s/prodej/chaty-chalupy/?page={p}",
+                  ("prodej", "byt"): "https://reality.idnes.cz/s/prodej/byty/?page={p}",
+                  ("pronajem", "byt"): "https://reality.idnes.cz/s/pronajem/byty/?page={p}"},
+        "first_page": 0, "detail": r'href="(/detail/[^"#?]+|https://reality\.idnes\.cz/detail/[^"#?]+)"', "base": "https://reality.idnes.cz",
+        "delay": 3,          # iDNES při rychlejším tempu vrací HTTP 429
+    },
+    "ceskereality": {
+        "lists": {("prodej", "dum"): "https://www.ceskereality.cz/prodej/rodinne-domy/?strana={p}",
+                  ("prodej", "pozemek"): "https://www.ceskereality.cz/prodej/pozemky/?strana={p}",
+                  ("prodej", "chata"): "https://www.ceskereality.cz/prodej/chaty-chalupy/?strana={p}",
+                  ("prodej", "byt"): "https://www.ceskereality.cz/prodej/byty/?strana={p}"},
+        "first_page": 1, "detail": r'href="((?:https://www\.ceskereality\.cz)?/prodej/[^"#?]+?-\d{5,}\.html)"', "base": "https://www.ceskereality.cz",
+    },
+    "ereality": {
+        "lists": {("prodej", "dum"): "https://www.ereality.cz/prodej/domy?pg={p}",
+                  ("prodej", "pozemek"): "https://www.ereality.cz/prodej/pozemky?pg={p}",
+                  ("prodej", "chata"): "https://www.ereality.cz/prodej/rekreacni-objekty?pg={p}",
+                  ("prodej", "byt"): "https://www.ereality.cz/prodej/byty?pg={p}"},
+        "first_page": 1, "detail": r'href="((?:https://www\.ereality\.cz)?/detail/[^"#?]+)"', "base": "https://www.ereality.cz",
+    },
+    "realitymix": {
+        "lists": {("prodej", "dum"): "https://realitymix.cz/vypis-nabidek/?form%5Badv_type%5D=1&form%5Bcategory_id%5D=2&stranka={p}",
+                  ("prodej", "pozemek"): "https://realitymix.cz/vypis-nabidek/?form%5Badv_type%5D=1&form%5Bcategory_id%5D=3&stranka={p}",
+                  ("prodej", "chata"): "https://realitymix.cz/vypis-nabidek/?form%5Badv_type%5D=1&form%5Bcategory_id%5D=5&stranka={p}",
+                  ("prodej", "byt"): "https://realitymix.cz/vypis-nabidek/?form%5Badv_type%5D=1&form%5Bcategory_id%5D=1&stranka={p}"},
+        "first_page": 1, "detail": r'href="((?:https://realitymix\.cz)?/detail/[^"#?]+)"', "base": "https://realitymix.cz",
+    },
+}
+
+
+class Portal(Scraper):
+    delay = 0.7
+    sorted_newest = True     # výpisy portálů jsou standardně od nejnovějších
+
+    def __init__(self, name):
+        super().__init__()
+        self.name, self.cfg = name, PORTALS[name]
+        if self.cfg.get("delay") and config.REQUEST_DELAY is None:
+            self.http.delay = self.cfg["delay"]
+        self.rx = re.compile(self.cfg["detail"])
+
+    def listing(self, offer, cat):
+        tpl = self.cfg["lists"].get((offer, cat))
+        if not tpl:
+            return
+        from .. import config
+        seen = set()
+        for i in range(config.MAX_PAGES):
+            try:
+                html = self.http.get(tpl.format(p=self.cfg["first_page"] + i)).text
+            except Exception as e:
+                if i == 0 or type(e).__name__ == "RateLimited":
+                    raise
+                self.warnings.append(f"{cat}: stránka {i + 1} nedostupná, staženo jen {len(seen)} inzerátů ({e})")
+                break
+            links = [urljoin(self.cfg["base"], m) for m in self.rx.findall(html)]
+            new = [l for l in dict.fromkeys(links) if l not in seen]
+            if not new:
+                break
+            for l in new:
+                seen.add(l)
+                sid = re.sub(r"[^\w-]", "", l.rstrip("/").rsplit("/", 1)[-1].replace(".html", ""))[-60:]
+                # detail je u HTML portálů nutný vždy – výpis neobsahuje spolehlivé parametry
+                yield {"source": self.name, "source_id": sid, "url": l, "offer": offer, "cat": cat, "_needs_detail": True}
+
+    def detail(self, ad):
+        html = self.http.get(ad["url"]).text
+        ad = generic_detail(ad, html)
+        loc = re.search(r'"(?:addressLocality|locality)"\s*:\s*"([^"]+)"', html)
+        if loc:
+            ad["locality"] = loc.group(1)
+        elif ad.get("title"):
+            ad["locality"] = ad["title"].split(",")[-1]
+        return ad

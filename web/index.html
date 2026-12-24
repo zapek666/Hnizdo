@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hnízdo – reality ČR</title>
+<meta name="claude:search" content="Vyhledávač realitních inzerátů z celé České republiky na jednom místě: domy, byty, pozemky, chaty a chalupy. Uživatel filtruje podle ceny, plochy, polohy domu a klidu lokality, kreslí myší oblast přímo do mapy ČR a ukládá hledání pro pravidelné e-mailové reporty. Vypadá jako moderní realitní portál se seznamem karet vlevo a vektorovou mapou vpravo, podobně jako Sreality nebo Bezrealitky.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap&subset=latin-ext" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* VOICE: klidný, věcný realitní nástroj – jistota, přehled, žádný křik.
+   IDEA: katastrální mapa – parcely, hranice obcí, vyznačená oblast jako ručně obtažená tužkou.
+   PICTURE: vektorová mapa ČR s obcemi a ručně zakreslenou oblastí; ilustrované domy v kartách.
+   COLOUR+TYPE: bílá, borová zeleň jako hlavní barva, korálová pro kreslení a ceny; Manrope.
+   LAYOUT: hlavička s hledáním, lišta filtrů, seznam vlevo + mapa vpravo, na mobilu přepínač. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0f1513);--panel:light-dark(#f5f3ee,#151c19);--ink:light-dark(#14201b,#e7eeea);--muted:light-dark(#5a6862,#9aaaa3);
+--line:light-dark(#e2e7e4,#27322e);--pine:light-dark(#0d5a49,#45b796);--pine-2:light-dark(#e3f0eb,#16302a);--on-pine:light-dark(#fff,#08120f);
+--coral:light-dark(#e0532b,#ff7a52);--coral-2:light-dark(#fdebe4,#3a1d14);--ochre:light-dark(#b97a10,#e4a83c);--card:light-dark(#fff,#141b18);
+--c-dum:light-dark(#0d5a49,#45b796);--c-pozemek:light-dark(#b97a10,#e4a83c);--c-chata:light-dark(#8a4f2a,#d08a5c);--c-byt:light-dark(#4b55c4,#8f97ff);
+--map-out:light-dark(#e4e9e6,#0a0e0d);--map-land:light-dark(#fbfaf6,#18201d);--shadow:0 1px 2px rgba(10,30,20,.06),0 8px 24px rgba(10,30,20,.08)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body,#app{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Manrope,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--pine);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.ico{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+
+<style>
+.top{height:64px;display:flex;align-items:center;gap:20px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--bg);position:relative;z-index:1200}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px;letter-spacing:-.02em;white-space:nowrap}
+.brand small{display:block;font-size:12px;font-weight:500;color:var(--muted);letter-spacing:0}
+.brand svg{width:34px;height:34px}
+.search{flex:1;max-width:520px;position:relative}
+.search input{width:100%;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:0 14px 0 42px;font-size:16px}
+.search input:focus{outline:none;border-color:var(--pine);background:var(--bg);box-shadow:0 0 0 3px var(--pine-2)}
+.search .ico{position:absolute;left:13px;top:13px;color:var(--muted)}
+.ac{position:absolute;top:50px;left:0;right:0;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;display:none}
+.ac.open{display:block}
+.ac button{display:flex;width:100%;justify-content:space-between;gap:12px;padding:10px 14px;border:0;background:none;text-align:left}
+.ac button:hover,.ac button.on{background:var(--pine-2)}
+.ac small{color:var(--muted);white-space:nowrap}
+.tact{margin-left:auto;display:flex;gap:8px}
+.btn{height:40px;display:inline-flex;align-items:center;gap:8px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-weight:600;white-space:nowrap}
+.btn:hover{border-color:var(--muted)}
+a.btn{text-decoration:none;color:inherit}
+.btn.pri{background:var(--pine);border-color:var(--pine);color:var(--on-pine)}
+.btn.pri:hover{filter:brightness(1.08)}
+.btn .n{min-width:20px;height:20px;border-radius:10px;background:var(--pine);color:var(--on-pine);font-size:12px;display:inline-grid;place-items:center;padding:0 6px}
+.btn.ghost{border-color:transparent;background:none}
+@media(max-width:900px){.brand small{display:none}.tact .lbl{display:none}.top{gap:10px;padding:0 12px}}
+@media(max-width:600px){.brand span{display:none}}
+</style>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="var(--pine)"/><path d="M9 21 20 11l11 10" stroke="var(--on-pine)" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 19v10h14V19" stroke="var(--on-pine)" stroke-width="2.6" fill="none" stroke-linejoin="round"/><path d="M8 30c4 2.5 20 2.5 24 0" stroke="var(--coral)" stroke-width="2.6" fill="none" stroke-linecap="round"/></svg>
+    <span>Hnízdo<small>Všechny reality ČR na jedné mapě</small></span>
+  </div>
+  <div class="search">
+    <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <label class="sr" for="q">Hledat obec nebo město</label>
+    <input id="q" type="search" autocomplete="off" placeholder="Hledat obec, město nebo okres…">
+    <div class="ac" id="ac" role="listbox"></div>
+  </div>
+  <div class="tact">
+    <button class="btn" id="bFav" title="Oblíbené"><svg class="ico" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><span class="lbl">Oblíbené</span><span class="n" id="nFav">0</span></button>
+    <button class="btn" id="bSet" title="Nastavení" style="display:none"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg><span class="lbl">Nastavení</span></button>
+    <button class="btn" id="bSaved" title="Uložená hledání"><svg class="ico" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7"/><path d="M17 15v6m-3-3h6"/></svg><span class="lbl">Uložená hledání</span><span class="n" id="nSaved">0</span></button>
+  </div>
+</header>
+
+<style>
+.fbar{display:flex;align-items:center;gap:8px;padding:10px 20px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none;background:var(--bg);position:relative;z-index:1100}
+.fbar::-webkit-scrollbar{display:none}
+.seg{display:inline-flex;background:var(--panel);border-radius:10px;padding:3px;flex:none}
+.seg button{border:0;background:none;height:34px;padding:0 12px;border-radius:8px;font-weight:600;color:var(--muted);white-space:nowrap}
+.seg button.on{background:var(--bg);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.chip{height:40px;display:inline-flex;align-items:center;gap:7px;padding:0 13px;border-radius:999px;border:1px solid var(--line);background:var(--bg);font-weight:600;white-space:nowrap;flex:none}
+.chip:hover{border-color:var(--muted)}
+.chip.on{background:var(--pine-2);border-color:var(--pine);color:var(--pine)}
+.chip .dot{width:9px;height:9px;border-radius:50%}
+.chip.prof.on{background:var(--coral-2);border-color:var(--coral);color:var(--coral)}
+.vsep{width:1px;height:26px;background:var(--line);flex:none;margin:0 4px}
+.dd{position:fixed;z-index:1500;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:16px;width:300px;display:none}
+.dd.open{display:block}
+.dd h4{margin:0 0 10px;font-size:14px}
+.rng{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center}
+.rng input,.fld{height:42px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--bg);width:100%;font-size:16px}
+.presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.presets button{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:5px 9px;font-size:13px;font-weight:600}
+.presets button:hover{border-color:var(--pine)}
+</style>
+<nav class="fbar" id="fbar" aria-label="Filtry">
+  <div class="seg" id="offerSeg"><button data-v="prodej" class="on">Prodej</button><button data-v="pronajem">Pronájem</button></div>
+  <div class="vsep"></div>
+  <button class="chip" data-cat="dum"><span class="dot" style="background:var(--c-dum)"></span>Domy</button>
+  <button class="chip" data-cat="pozemek"><span class="dot" style="background:var(--c-pozemek)"></span>Pozemky</button>
+  <button class="chip" data-cat="chata"><span class="dot" style="background:var(--c-chata)"></span>Chaty a chalupy</button>
+  <button class="chip" data-cat="byt"><span class="dot" style="background:var(--c-byt)"></span>Byty</button>
+  <div class="vsep"></div>
+  <button class="chip" data-dd="price" id="cPrice">Cena</button>
+  <button class="chip" data-dd="area" id="cArea">Užitná plocha</button>
+  <button class="chip" data-dd="land" id="cLand">Pozemek</button>
+  <div class="vsep"></div>
+  <button class="chip prof" id="cProfile" title="Samostatný dům, okraj obce / klidná část / samota, žádná řadovka ani zástavba"><svg class="ico" viewBox="0 0 24 24"><path d="M3 20h18M6 20v-8l6-5 6 5v8"/><path d="M19 7c1.5-1 2-2.5 2-4-1.5 0-3 .5-4 2"/></svg>Klidný dům na okraji obce</button>
+  <button class="chip" id="cAll"><svg class="ico" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Všechny filtry<span class="n" id="nF" style="display:none"></span></button>
+  <button class="btn ghost" id="bReset">Zrušit filtry</button>
+</nav>
+<div class="dd" id="dd-price"><h4>Cena</h4><div class="rng"><input id="pMin" inputmode="numeric" placeholder="od Kč"><span>–</span><input id="pMax" inputmode="numeric" placeholder="do Kč"></div><div class="presets" id="pPre"></div></div>
+<div class="dd" id="dd-area"><h4>Užitná plocha</h4><div class="rng"><input id="aMin" inputmode="numeric" placeholder="od m²"><span>–</span><input id="aMax" inputmode="numeric" placeholder="do m²"></div><div class="presets" id="aPre"></div></div>
+<div class="dd" id="dd-land"><h4>Plocha pozemku</h4><div class="rng"><input id="lMin" inputmode="numeric" placeholder="od m²"><span>–</span><input id="lMax" inputmode="numeric" placeholder="do m²"></div><div class="presets" id="lPre"></div></div>
+
+<style>
+.main{display:grid;grid-template-columns:minmax(380px,40%) minmax(0,1fr);height:calc(100% - 64px - 61px)}
+.list{display:flex;flex-direction:column;border-right:1px solid var(--line);background:var(--panel);overflow:hidden}
+.lhead{padding:16px 18px 12px;display:flex;flex-wrap:wrap;align-items:center;gap:10px;border-bottom:1px solid var(--line);background:var(--bg)}
+.lhead h1{font-size:20px;line-height:1.2;margin:0;letter-spacing:-.01em;flex:1 1 150px}
+.lhead h1 small{display:block;font-size:13px;color:var(--muted);font-weight:500;margin-top:3px}
+.lhead select{height:40px;max-width:190px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 10px;font-weight:600}
+.achips{display:flex;flex-wrap:wrap;gap:6px;width:100%}
+.achips:empty{display:none}
+.achip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 6px 0 11px;border-radius:999px;background:var(--pine-2);color:var(--pine);font-size:13px;font-weight:600;border:0}
+.achip b{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;font-weight:700}
+.achip:hover b{background:var(--pine);color:var(--on-pine)}
+.cards{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
+.cards>*{flex:none}
+.demo{font-size:12.5px;color:var(--muted);background:var(--bg);border:1px dashed var(--line);border-radius:10px;padding:8px 12px}
+.card{display:grid;grid-template-columns:172px minmax(0,1fr);background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:pointer;transition:box-shadow .15s,border-color .15s;position:relative}
+.card:hover,.card.hl{border-color:var(--pine);box-shadow:var(--shadow)}
+.card .pic{position:relative;background:var(--pine-2);min-height:150px}
+.card .pic svg{position:absolute;inset:0}
+.card .pic svg{display:block;width:100%;height:100%}
+.card .bd{padding:12px 14px 12px;display:flex;flex-direction:column;gap:4px}
+.card .ttl{font-weight:700;font-size:14.5px;line-height:1.3;padding-right:30px}
+.card .loc{color:var(--muted);font-size:13px}
+.card .pr{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-top:2px}
+.card .pr b{font-size:19px;letter-spacing:-.01em;white-space:nowrap}
+.card .pr span{color:var(--muted);font-size:12.5px;white-space:nowrap}
+.tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:4px}
+.tag{font-size:12px;font-weight:600;padding:2px 8px;border-radius:6px;background:var(--panel);color:var(--ink);white-space:nowrap}
+.tag.g{background:var(--pine-2);color:var(--pine)}
+.tag.c{background:var(--coral-2);color:var(--coral)}
+.badges{position:absolute;left:8px;top:8px;display:flex;gap:5px;flex-wrap:wrap}
+.bdg{font-size:11.5px;font-weight:700;padding:3px 7px;border-radius:6px;background:rgba(255,255,255,.94);color:#14201b}
+.bdg.new{background:var(--coral);color:#fff}
+.bdg.drop{background:#14201b;color:#fff}
+.heart{position:absolute;right:8px;top:8px;width:36px;height:36px;border-radius:50%;border:0;background:none;display:grid;place-items:center;color:var(--muted)}
+.heart:hover{background:var(--panel)}
+.heart.on{color:var(--coral)}
+.heart.on .ico{fill:currentColor}
+.src{display:flex;gap:4px;align-items:center;font-size:12px;color:var(--muted);margin-top:auto;padding-top:6px}
+.sdot{display:inline-grid;place-items:center;height:20px;padding:0 6px;border-radius:5px;font-size:11px;font-weight:800;color:#fff}
+.qs{position:absolute;right:10px;bottom:10px;display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--muted)}
+.qs i{width:34px;height:6px;border-radius:3px;background:var(--line);overflow:hidden;display:block}
+.qs i u{display:block;height:100%;background:var(--pine)}
+.more{margin:6px auto 20px;display:flex}
+.empty{text-align:center;padding:40px 20px;color:var(--muted)}
+.empty b{display:block;color:var(--ink);font-size:17px;margin-bottom:6px}
+@media(max-width:560px){.card{grid-template-columns:minmax(0,1fr)}.card .pic{height:170px}}
+</style>
+<main class="main" id="main">
+  <section class="list" id="listPane" aria-label="Výsledky">
+    <div class="lhead">
+      <h1 id="rCount">Načítám inzeráty…<small id="rSub">&nbsp;</small></h1>
+      <label class="sr" for="sort">Řazení</label>
+      <select id="sort">
+        <option value="new">Nejnovější</option><option value="cheap">Nejlevnější</option><option value="exp">Nejdražší</option>
+        <option value="m2">Nejnižší cena za m²</option><option value="land">Největší pozemek</option><option value="quiet">Nejklidnější</option>
+      </select>
+      <button class="btn pri" id="bSave"><svg class="ico" viewBox="0 0 24 24"><path d="M4 4h16v16H4z" style="display:none"/><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>Uložit hledání</button>
+      <div class="achips" id="achips"></div>
+    </div>
+    <div class="cards" id="cards"></div>
+  </section>
+
+<style>
+.mapw{position:relative;background:var(--map-out)}
+#map{position:absolute;inset:0;background:var(--map-out)}
+.leaflet-container{font-family:inherit;background:var(--map-out)}
+.mtools{position:absolute;left:14px;top:14px;z-index:800;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.mtools .btn{box-shadow:var(--shadow);height:44px}
+.btn.draw.on{background:var(--coral);border-color:var(--coral);color:#fff}
+.layers{max-height:calc(100vh - 330px);overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:6px 12px;display:grid;gap:2px;font-size:13px;font-weight:600}
+.layers label{display:flex;align-items:center;gap:8px;min-height:30px;cursor:pointer;white-space:nowrap}
+.layers input{width:17px;height:17px;accent-color:var(--pine);margin:0}
+.layers i{width:22px;height:5px;border-radius:3px;display:block}
+.lyrhead{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;background:none;font-weight:800;font-size:13.5px;padding:4px 0;min-height:32px}
+.layers.min>*:not(.lyrhead){display:none}
+.lnote{font-size:11.5px;font-weight:500;color:var(--muted);max-width:190px;line-height:1.3;padding:4px 0 2px}
+.dref{transform:translate(-50%,-50%);display:inline-block;background:#f08c00;color:#fff;border:1.5px solid #fff;border-radius:5px;padding:1px 5px;font-size:11px;font-weight:800;box-shadow:0 1px 3px rgba(0,0,0,.3);white-space:nowrap}
+.hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);z-index:800;background:#14201b;color:#fff;padding:9px 16px;border-radius:999px;font-weight:600;font-size:13.5px;display:none;box-shadow:var(--shadow);white-space:nowrap}
+.hint.on{display:block}
+.legend{position:absolute;left:14px;bottom:14px;z-index:800;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 12px;display:flex;gap:12px;flex-wrap:wrap;font-size:12.5px;font-weight:600;box-shadow:var(--shadow);max-width:calc(100% - 28px)}
+.legend span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.legend i{width:10px;height:10px;border-radius:50%;display:block}
+.zoomc{position:absolute;right:14px;top:14px;z-index:800;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
+.zoomc button{width:44px;height:44px;border:0;background:none;font-size:22px;font-weight:600;display:grid;place-items:center}
+.zoomc button+button{border-top:1px solid var(--line)}
+.zoomc button:hover{background:var(--panel)}
+.vpt{position:absolute;right:14px;bottom:14px;z-index:800;display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:0 12px;height:40px;font-size:13px;font-weight:600;box-shadow:var(--shadow)}
+.vpt input{width:18px;height:18px;accent-color:var(--pine)}
+/* mapové štítky */
+.tl{white-space:nowrap;font-weight:600;color:var(--ink);text-shadow:0 0 3px var(--map-land),0 0 3px var(--map-land),0 0 6px var(--map-land);pointer-events:none;transform:translate(-50%,-50%);display:inline-block;line-height:1}
+.tl.t1{font-size:15px;font-weight:800}.tl.t2{font-size:13px;font-weight:700}.tl.t3{font-size:12px}.tl.t4{font-size:11px;font-weight:500;color:var(--muted)}
+.tdot{width:5px;height:5px;border-radius:50%;background:var(--muted);display:block}
+.clu{display:grid;place-items:center;border-radius:50%;background:var(--pine);color:var(--on-pine);font-weight:800;font-size:12.5px;border:3px solid color-mix(in srgb,var(--pine) 30%,transparent);background-clip:padding-box;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.pin{transform:translate(-50%,-100%);background:var(--card);color:var(--ink);border:2px solid var(--c,var(--pine));border-radius:8px;padding:2px 7px;font-weight:800;font-size:12px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.2);position:relative;display:inline-block}
+.pin::after{content:"";position:absolute;left:50%;bottom:-7px;margin-left:-5px;border:5px solid transparent;border-top-color:var(--c,var(--pine))}
+.pin.hl{background:var(--c,var(--pine));color:#fff}
+.pin.apx{border-style:dashed;opacity:.85}.pin.apx::after{opacity:.6}
+.qs.apx{font-weight:600;font-size:11px;color:var(--muted);border:1px dashed var(--line);border-radius:6px;padding:1px 6px}
+.pdel{transform:translate(-50%,-50%);width:30px;height:30px;border-radius:50%;background:var(--coral);color:#fff;display:grid;place-items:center;font-weight:800;font-size:16px;box-shadow:0 2px 8px rgba(0,0,0,.3);cursor:pointer}
+.leaflet-tooltip.tt{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;font-weight:700;font-family:inherit;box-shadow:var(--shadow)}
+.mobt{display:none}
+@media(max-width:900px){
+ .main{grid-template-columns:minmax(0,1fr)}
+ .list,.mapw{grid-area:1/1}
+ .main.showmap .list{visibility:hidden}
+ .main:not(.showmap) .mapw{visibility:hidden}
+ .mobt{display:inline-flex;position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:1300;box-shadow:var(--shadow);height:46px;border-radius:999px;padding:0 20px;background:#14201b;color:#fff;border:0}
+ .legend{bottom:76px}.vpt{bottom:76px}
+}
+@media(max-width:600px){.legend{display:none}
+}
+</style>
+  <section class="mapw" aria-label="Mapa">
+    <div id="map"></div>
+    <div class="hint" id="hint">Držte tlačítko myši a obtáhněte oblast, kde chcete bydlet</div>
+    <div class="mtools">
+      <button class="btn draw" id="bDraw"><svg class="ico" viewBox="0 0 24 24"><path d="M4 20c2-6 4-9 7-9s2 5 5 5 3-4 4-8"/><circle cx="20" cy="8" r="1.4" fill="currentColor"/></svg><span id="drawLbl">Zakreslit oblast</span></button>
+      <div class="layers" id="layers" style="display:none"></div>
+      <button class="btn" id="bClear" style="display:none"><svg class="ico" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/></svg>Smazat oblasti</button>
+    </div>
+    <div class="zoomc"><button id="zIn" aria-label="Přiblížit">+</button><button id="zOut" aria-label="Oddálit">−</button><button id="zCz" aria-label="Celá ČR" title="Celá ČR" style="font-size:12px;font-weight:800">ČR</button></div>
+    <div class="legend" id="legend"></div>
+    <label class="vpt"><input type="checkbox" id="vpOnly"> Jen ve výřezu mapy</label>
+  </section>
+  <button class="mobt btn" id="bMob">Zobrazit mapu</button>
+</main>
+
+<style>
+.ovl{position:fixed;inset:0;background:rgba(8,16,13,.45);z-index:2000;display:none}
+.ovl.open{display:block}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100%);background:var(--bg);z-index:2001;transform:translateX(105%);transition:transform .25s ease;display:flex;flex-direction:column;box-shadow:var(--shadow)}
+.drawer.open{transform:none}
+.dh{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line)}
+.dh h2{margin:0;font-size:20px}
+.x{width:44px;height:44px;border-radius:10px;border:0;background:none;font-size:24px}
+.x:hover{background:var(--panel)}
+.db{flex:1;overflow-y:auto;padding:6px 20px 20px}
+.fs{padding:16px 0;border-bottom:1px solid var(--line)}
+.fs h3{margin:0 0 10px;font-size:14.5px}
+.fs p{margin:-4px 0 10px;color:var(--muted);font-size:13px}
+.opts{display:flex;flex-wrap:wrap;gap:6px}
+.opt{height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line);background:var(--bg);font-weight:600;font-size:13.5px}
+.opt.on{background:var(--pine);color:var(--on-pine);border-color:var(--pine)}
+.df{padding:14px 20px;border-top:1px solid var(--line);display:flex;gap:10px}
+.df .btn{flex:1;justify-content:center;height:46px}
+</style>
+<div class="ovl" id="ovl"></div>
+<aside class="drawer" id="drawer" aria-label="Všechny filtry">
+  <div class="dh"><h2>Všechny filtry</h2><button class="x" data-close aria-label="Zavřít">×</button></div>
+  <div class="db" id="fBody"></div>
+  <div class="df"><button class="btn" id="dReset">Vymazat</button><button class="btn pri" data-close id="dShow">Zobrazit</button></div>
+</aside>
+
+<style>
+.modal{position:fixed;inset:0;z-index:2100;background:rgba(8,16,13,.5);display:none;align-items:flex-start;justify-content:center;padding:4vh 16px;overflow-y:auto}
+.modal.open{display:flex}
+.mbox{background:var(--bg);border-radius:18px;width:min(1040px,100%);box-shadow:0 20px 60px rgba(0,0,0,.35);position:relative;overflow:hidden}
+.mbox.sm{width:min(560px,100%)}
+.mbox .x{position:absolute;right:10px;top:10px;z-index:5;background:var(--bg)}
+.det{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
+.det .gal{background:var(--pine-2);aspect-ratio:4/3;position:relative}
+.det .gal svg{width:100%;height:100%;display:block}
+.det .side{padding:26px 26px 20px;display:flex;flex-direction:column;gap:10px}
+.det h2{margin:0;font-size:24px;line-height:1.2;letter-spacing:-.015em;padding-right:34px}
+.det .big{font-size:30px;font-weight:800;letter-spacing:-.02em}
+.det .sub{color:var(--muted)}
+.qbox{border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.qbox .row{display:flex;justify-content:space-between;font-size:13px;padding:3px 0}
+.qbar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:6px 0 8px}
+.qbar u{display:block;height:100%;background:var(--pine)}
+.srcs{display:grid;gap:6px}
+.srcs a,.srcs div{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;text-decoration:none;color:inherit;font-weight:600;font-size:14px}
+.srcs a:hover{border-color:var(--pine)}
+.dgrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);border-top:1px solid var(--line)}
+.dgrid>div{padding:22px 26px}
+.dgrid>div+div{border-left:1px solid var(--line)}
+.params{width:100%;border-collapse:collapse;font-size:14px}
+.params td{padding:7px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.params td:first-child{color:var(--muted);width:46%}
+.desc{white-space:pre-line;color:var(--ink);font-size:14.5px;margin-top:14px}
+#mini{height:260px;border-radius:12px;overflow:hidden;border:1px solid var(--line);margin-top:10px}
+.hist{font-size:13px;color:var(--muted);margin-top:10px}
+@media(max-width:820px){.det,.dgrid{grid-template-columns:minmax(0,1fr)}.dgrid>div+div{border-left:0;border-top:1px solid var(--line)}}
+.form{padding:26px;display:grid;gap:14px}
+.form h2{margin:0;font-size:22px}
+.form label{display:grid;gap:6px;font-weight:600;font-size:14px}
+.form .hint2{color:var(--muted);font-size:13px;font-weight:500}
+.chk{display:flex!important;grid-template-columns:none;align-items:center;gap:10px!important;font-weight:600}
+.chk input{width:20px;height:20px;accent-color:var(--pine)}
+.form h3{font-size:16px}
+.btn:disabled{opacity:.6;cursor:default}
+.fsum{display:flex;flex-wrap:wrap;gap:6px}
+.note{background:var(--panel);border-radius:12px;padding:12px 14px;font-size:13.5px;color:var(--muted)}
+.slist{display:grid;gap:10px}
+.sitem{border:1px solid var(--line);border-radius:14px;padding:14px;display:grid;gap:8px}
+.sitem .r1{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.sitem b{font-size:16px}
+.sitem .acts{display:flex;gap:6px;flex-wrap:wrap}
+.sitem .acts .btn{height:36px;font-size:13.5px}
+.mail{background:#eef1ef;padding:18px;border-radius:12px;color:#14201b}
+.mail .inner{background:#fff;border-radius:10px;overflow:hidden;max-width:600px;margin:0 auto;border:1px solid #dfe5e2}
+.mail .mh{background:#0d5a49;color:#fff;padding:18px 22px}
+.mail .mh b{font-size:18px;display:block}
+.mail .mi{display:grid;grid-template-columns:120px minmax(0,1fr);gap:14px;padding:14px 22px;border-top:1px solid #e6ebe8;font-size:14px}
+.mail .mi svg{width:120px;height:84px;border-radius:8px;display:block}
+.mail .mf{padding:14px 22px;font-size:12px;color:#5a6862;border-top:1px solid #e6ebe8}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:#14201b;color:#fff;padding:12px 18px;border-radius:12px;font-weight:600;z-index:3000;opacity:0;transition:.2s;pointer-events:none;max-width:calc(100% - 32px)}
+.toast.on{opacity:1;transform:translateX(-50%)}
+</style>
+<div class="modal" id="mDet" role="dialog" aria-modal="true"><div class="mbox" id="detBox"></div></div>
+<div class="modal" id="mSave" role="dialog" aria-modal="true"><div class="mbox sm" id="saveBox"></div></div>
+<div class="modal" id="mList" role="dialog" aria-modal="true"><div class="mbox sm" id="listBox"></div></div>
+<div class="toast" id="toast"></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="static.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

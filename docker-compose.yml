@@ -1,0 +1,14 @@
+services:
+  hnizdo:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file: .env
+    environment:
+      HNIZDO_DB: /data/hnizdo.sqlite
+      HNIZDO_HOST: 0.0.0.0
+    volumes:
+      - hnizdo-data:/data
+volumes:
+  hnizdo-data:
