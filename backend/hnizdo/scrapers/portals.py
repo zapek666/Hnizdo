@@ -28,7 +28,7 @@ PORTALS = {
                   ("prodej", "pozemek"): "https://www.ereality.cz/prodej/pozemky?pg={p}",
                   ("prodej", "chata"): "https://www.ereality.cz/prodej/rekreacni-objekty?pg={p}",
                   ("prodej", "byt"): "https://www.ereality.cz/prodej/byty?pg={p}"},
-        "first_page": 1, "detail": r'href="((?:https://www\.ereality\.cz)?/detail/[^"#?]+)"', "base": "https://www.ereality.cz",
+        "first_page": 1, "delay": 2.5, "detail": r'href="((?:https://www\.ereality\.cz)?/detail/[^"#?]+)"', "base": "https://www.ereality.cz",
     },
     "realitymix": {
         # pozor: staré adresy /vypis-nabidek/?form[...] web přesměruje na všechny nemovitosti bez filtru
@@ -66,6 +66,8 @@ class Portal(Scraper):
             except Exception as e:
                 if i == 0 or type(e).__name__ == "RateLimited":
                     raise
+                if "404" in str(e):
+                    break                 # za poslední stránkou výpisu vrací server 404 – konec, ne chyba
                 self.warnings.append(f"{cat}: stránka {i + 1} nedostupná, staženo jen {len(seen)} inzerátů ({e})")
                 break
             links = [urljoin(self.cfg["base"], m) for m in self.rx.findall(html)]
