@@ -71,6 +71,7 @@ def scrape_source(name, offers=None, cats=None, limit=None):
                 try:
                     for raw in s.listing(offer, cat) or []:
                         if DEADLINE and time.time() > DEADLINE:
+                            INCOMPLETE.add(name)
                             raise RuntimeError("časový limit běhu vypršel – pokračuje se příště")
                         found += 1
                         STATUS["active"][name] = found
@@ -174,6 +175,8 @@ def _paused(name):
 
 
 DEADLINE = 0
+INCOMPLETE = set()          # servery, které v tomto běhu nestihly projít všechno (časový limit)
+FLAG = config.DB_PATH.parent / "import-neuplny.txt"
 
 
 def scrape_all():
@@ -193,10 +196,15 @@ def scrape_all():
         with ThreadPoolExecutor(max_workers=max(1, len(names))) as ex:
             for f, n in [(ex.submit(scrape_source, n), n) for n in names]:
                 res = f.result(); tot += res[1]
-                if res[0] > 0:                        # nic nestaženo (chyba/blokace) → jeho inzeráty nemazat
+                if res[0] > 0 and n not in INCOMPLETE:   # nic nestaženo / nedoběhlo → jeho inzeráty nemazat
                     ok.add(n)
         off = db.deactivate_stale(config.DEACTIVATE_AFTER_H, ok, config.MAX_AGE_DAYS)
         log.info("Stahování dokončeno: %s nových, %s staženo z nabídky", tot, off)
+        if INCOMPLETE:
+            FLAG.write_text(", ".join(sorted(INCOMPLETE)), encoding="utf-8")
+            log.info("Nedokončeno (časový limit): %s – pokračuje se dalším během", ", ".join(sorted(INCOMPLETE)))
+        elif FLAG.exists():
+            FLAG.unlink()
     finally:
         STATUS.update(running=False, active={}, finished=db.now())
     return tot

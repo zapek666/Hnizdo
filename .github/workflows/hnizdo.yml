@@ -20,6 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: write
   contents: write
   pages: write
   id-token: write
@@ -68,13 +69,13 @@ jobs:
   run:
     if: github.event_name != 'workflow_dispatch' || inputs.mode != 'test-email'
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 350
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     env:
       MODE: ${{ github.event_name == 'schedule' && 'full' || github.event_name == 'push' && 'web' || inputs.mode }}
-      HNIZDO_TIME_BUDGET_MIN: "200"
+      HNIZDO_TIME_BUDGET_MIN: "310"
       HNIZDO_APP_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
       MAIL_TO: ${{ secrets.MAIL_TO }}
       SMTP_HOST: ${{ secrets.SMTP_HOST }}
@@ -124,6 +125,7 @@ jobs:
       - name: E-mailové reporty
         if: env.MODE == 'full' || env.MODE == 'report'
         run: |
+          if [ -f backend/data/import-neuplny.txt ] && [ "$MODE" = full ]; then echo "Prvotní import ještě není kompletní ($(cat backend/data/import-neuplny.txt)) – reporty se pošlou až po jeho dokončení"; exit 0; fi
           if [ -n "$SMTP_HOST" ] && [ -n "$MAIL_TO" ]; then python -m hnizdo report ${{ env.MODE == 'report' && '--force' || '' }}; else echo "SMTP není nastavené (Secrets) – reporty se neposílají"; fi
 
       - name: Uložit databázi
@@ -139,6 +141,14 @@ jobs:
             git config user.name "hnizdo-bot"; git config user.email "actions@users.noreply.github.com"
             git add -A inbox && git commit -m "Ruční importy zpracovány" && git push || true
           fi
+
+      - name: Pokračovat v nedokončeném stahování
+        if: always() && hashFiles('backend/data/import-neuplny.txt') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "Nedokončeno: $(cat backend/data/import-neuplny.txt) – spouštím další běh"
+          gh workflow run hnizdo.yml --ref main -f mode=full
 
       - name: Statický web
         if: always()

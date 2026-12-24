@@ -97,11 +97,18 @@ def soup(html):
     return BeautifulSoup(html, "html.parser")
 
 
+LAT_ATTR = re.compile(r'data-(?:gps-)?lat(?:itude)?="(4[89]\.\d{3,}|5[01]\.\d{3,})"')
+LON_ATTR = re.compile(r'data-(?:gps-)?(?:lng|lon|longitude)="(1[2-8]\.\d{3,})"')
+
+
 def find_gps(html):
     for rx in GPS_RE:
         m = rx.search(html)
         if m:
             return float(m.group(1)), float(m.group(2))
+    a, o = LAT_ATTR.search(html), LON_ATTR.search(html)      # např. RealityMix: data-gps-lon="…" data-gps-lat="…"
+    if a and o:
+        return float(a.group(1)), float(o.group(1))
     return None, None
 
 

@@ -31,11 +31,14 @@ PORTALS = {
         "first_page": 1, "detail": r'href="((?:https://www\.ereality\.cz)?/detail/[^"#?]+)"', "base": "https://www.ereality.cz",
     },
     "realitymix": {
-        "lists": {("prodej", "dum"): "https://realitymix.cz/vypis-nabidek/?form%5Badv_type%5D=1&form%5Bcategory_id%5D=2&stranka={p}",
-                  ("prodej", "pozemek"): "https://realitymix.cz/vypis-nabidek/?form%5Badv_type%5D=1&form%5Bcategory_id%5D=3&stranka={p}",
-                  ("prodej", "chata"): "https://realitymix.cz/vypis-nabidek/?form%5Badv_type%5D=1&form%5Bcategory_id%5D=5&stranka={p}",
-                  ("prodej", "byt"): "https://realitymix.cz/vypis-nabidek/?form%5Badv_type%5D=1&form%5Bcategory_id%5D=1&stranka={p}"},
-        "first_page": 1, "detail": r'href="((?:https://realitymix\.cz)?/detail/[^"#?]+)"', "base": "https://realitymix.cz",
+        # pozor: staré adresy /vypis-nabidek/?form[...] web přesměruje na všechny nemovitosti bez filtru
+        "lists": {("prodej", "dum"): "https://realitymix.cz/reality/domy/prodej?stranka={p}",
+                  ("prodej", "pozemek"): "https://realitymix.cz/reality/pozemky/prodej?stranka={p}",
+                  ("prodej", "chata"): "https://realitymix.cz/reality/chaty/prodej?stranka={p}",
+                  ("prodej", "byt"): "https://realitymix.cz/reality/byty/prodej?stranka={p}",
+                  ("pronajem", "dum"): "https://realitymix.cz/reality/domy/pronajem?stranka={p}",
+                  ("pronajem", "byt"): "https://realitymix.cz/reality/byty/pronajem?stranka={p}"},
+        "first_page": 1, "max_pages": 2000, "detail": r'href="((?:https://realitymix\.cz)?/detail/[^"#?]+)"', "base": "https://realitymix.cz",
     },
 }
 
@@ -57,7 +60,7 @@ class Portal(Scraper):
             return
         from .. import config
         seen = set()
-        for i in range(config.MAX_PAGES):
+        for i in range(self.cfg.get("max_pages", config.MAX_PAGES)):
             try:
                 html = self.http.get(tpl.format(p=self.cfg["first_page"] + i)).text
             except Exception as e:
@@ -78,7 +81,7 @@ class Portal(Scraper):
     def detail(self, ad):
         html = self.http.get(ad["url"]).text
         ad = generic_detail(ad, html)
-        loc = re.search(r'"(?:addressLocality|locality)"\s*:\s*"([^"]+)"', html)
+        loc = re.search(r'"(?:addressLocality|locality)"\s*:\s*"([^"]+)"', html) or re.search(r'data-address="([^"]+)"', html)
         if loc:
             ad["locality"] = loc.group(1)
         elif ad.get("title"):

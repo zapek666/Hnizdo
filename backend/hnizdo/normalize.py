@@ -201,7 +201,7 @@ def label_params(ad, pairs):
             continue
         if n.startswith("uzitn") or n in ("plocha", "obytna plocha", "podlahova plocha") or n.startswith("plocha domu") or n.startswith("velikost"):
             ad.setdefault("area", to_int(v))
-        elif "pozemk" in n or n.startswith("plocha zahrady") or n == "vymera":
+        elif "pozemk" in n or "parcel" in n or n.startswith("plocha zahrady") or n == "vymera":
             ad["land"] = to_int(v) or ad.get("land")
         elif n.startswith("stav objektu") or n == "stav":
             ad["cond"] = pick(v, COND) or ad.get("cond")
