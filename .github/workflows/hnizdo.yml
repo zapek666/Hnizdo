@@ -16,7 +16,7 @@ on:
     paths: ["config/**", "inbox/**", "web/**", "backend/**"]
 
 concurrency:
-  group: hnizdo-${{ inputs.mode == 'test-email' && 'test' || 'main' }}
+  group: hnizdo-${{ (inputs.mode == 'test-email' || inputs.mode == 'test-idnes') && 'test' || 'main' }}
   cancel-in-progress: false
 
 permissions:
@@ -26,6 +26,18 @@ permissions:
   id-token: write
 
 jobs:
+  test-idnes:            # jediný dotaz pod vlastním jménem programu: pouští nás iDNES?
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'test-idnes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dotaz
+        run: |
+          UA=$(grep -oP 'HNIZDO_USER_AGENT", "\K[^"]+' backend/hnizdo/config.py)
+          R=$(curl -s -o /tmp/o.html -D /tmp/h.txt -w '%{http_code}' -A "$UA" 'https://reality.idnes.cz/s/prodej/domy/')
+          echo "::notice::iDNES HTTP $R, velikost $(wc -c </tmp/o.html), inzerátů $(grep -oE '/detail/prodej/[^"]+' /tmp/o.html | sort -u | wc -l), Retry-After: $(grep -i '^retry-after' /tmp/h.txt | tr -d '\r')"
+
   test-email:
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'test-email'
     runs-on: ubuntu-latest
@@ -67,7 +79,7 @@ jobs:
               sys.exit(1)
 
   run:
-    if: github.event_name != 'workflow_dispatch' || inputs.mode != 'test-email'
+    if: github.event_name != 'workflow_dispatch' || (inputs.mode != 'test-email' && inputs.mode != 'test-idnes')
     runs-on: ubuntu-latest
     timeout-minutes: 350
     environment:
