@@ -57,10 +57,30 @@ def _store(name, ad, full):
     return res
 
 
+def _idnes_detail(ad, html):
+    """iDNES: obec z podtitulku, poloha z JSON mapy na stránce (jen bod tohoto inzerátu, ne „podobných“ nemovitostí)."""
+    s = soup(html)
+    info = s.select_one(".b-detail__info")
+    if info:
+        ad["locality"] = " ".join(info.get_text(" ").split())
+    ad.pop("lat", None); ad.pop("lon", None)
+    js = s.find("script", attrs={"data-maptiler-json": True})
+    try:
+        for f in json.loads(js.string)["geojson"]["features"]:
+            if f["properties"].get("id") == ad["source_id"]:
+                ad["lon"], ad["lat"] = f["geometry"]["coordinates"][:2]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        pass
+
+
 def _detail(name, url, html):
     offer, cat = _offer_cat(url)
     ad = {"source": name, "source_id": _sid(url), "url": url.split("#")[0], "offer": offer, "cat": cat}
     ad = generic_detail(ad, html)
+    if name == "idnes":
+        _idnes_detail(ad, html)
+        if ad.get("locality"):
+            return [(_store(name, ad, True), ad)]
     loc = re.search(r'"(?:addressLocality|locality)"\s*:\s*"([^"]+)"', html)
     if loc:
         ad["locality"] = loc.group(1)
@@ -80,7 +100,7 @@ def _card_of(a, rx):
         links = {x["href"].split("?")[0].rstrip("/") for x in el.find_all("a", href=True) if rx.search(f'href="{x["href"]}"')}
         if len(t) > 1500 or len(links) > 1:
             return None
-        if re.search(r"\d\s*(Kč|€|EUR)|Cena na dotaz|cena dohodou", t, re.I):
+        if re.search(r"\d\s*(Kč|€|EUR)|Cena\W+(?:na\W+)?(?:dotaz|vyžádání|dohodou)|Info o ceně", t, re.I):
             return el
     return None
 
@@ -115,8 +135,12 @@ def _listing(name, url, html):
                 ad["price"], ad["currency"] = to_int(m.group(1)), "EUR"
         # obec: řádek pod nadpisem, který není cenou ani parametrem (iDNES: „Ulice, Obec - část, okres X“)
         cand = [l for l in lines if l != title and not re.search(r"\d\s*(Kč|€|m²|m2)|Cena|^\d+$", l) and 3 < len(l) < 90]
-        if cand:
-            ad["locality"] = cand[0]
+        info = card.select_one(".c-products__info, .ereality-property-locality")
+        place = [l for l in cand if re.search(r"\bokres\b|\bokr\.", l)]        # štítky („Zlevněno“, „Nové“) nejsou obec
+        if info and info.get_text(strip=True):
+            ad["locality"] = " ".join(info.get_text(" ").split())
+        elif place or cand:
+            ad["locality"] = (place or cand)[0]
         img = card.find("img")
         if img:
             src = img.get("data-src") or img.get("src") or ""

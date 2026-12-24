@@ -1172,7 +1172,7 @@ async function openSettings() {
   <h3 style="margin:8px 0 0">Ruční import z iDNES Reality</h3>
   <div class="note">iDNES blokuje automatické stahování. Inzeráty, které si sami otevřete v prohlížeči, ale můžete do Hnízda poslat jedním klepnutím:
     <ol style="margin:6px 0 0;padding-left:18px;line-height:1.55">
-      <li>Přetáhněte tlačítko <a class="btn" id="bmk" href="${esc(bookmarklet())}" style="display:inline-flex;padding:3px 10px;margin:0 2px;cursor:grab" title="Přetáhněte myší na lištu záložek">⤓ Do Hnízda</a> myší na lištu záložek prohlížeče (Ctrl+Shift+B ji zobrazí).</li>
+      <li>Přetáhněte tlačítko <a class="btn" id="bmk" href="${esc(bookmarklet())}" style="display:inline-flex;padding:3px 10px;margin:0 2px;cursor:grab" title="Přetáhněte myší na lištu záložek">⤓ Do Hnízda</a> myší na lištu záložek prohlížeče (Ctrl+Shift+B ji zobrazí). Na telefonu: <button class="btn" type="button" id="bmkCopy" style="display:inline-flex;padding:3px 10px">Zkopírovat adresu záložky</button>, uložte si libovolnou stránku do záložek a v úpravě záložky vložte tuto adresu místo původní.</li>
       <li>Na <a href="https://reality.idnes.cz/s/prodej/domy/" target="_blank" rel="noopener" style="color:var(--pine);font-weight:600">reality.idnes.cz</a> si nastavte hledání (kraj, cena, typ) a seřaďte od nejnovějších.</li>
       <li>Na výpisu klikněte na záložku – uloží se všechny inzeráty ze stránky (poloha podle obce). Na detailu inzerátu se uloží úplné údaje i s přesnou polohou.</li>
     </ol>
@@ -1212,6 +1212,7 @@ async function openSettings() {
   ($('#bAre') || {}).onclick = async () => { await api('POST', 'arealy/refresh'); toast('Stahuji průmyslové a zemědělské areály z ČÚZK – trvá to několik minut'); closeAll() };
   ($('#bVoda') || {}).onclick = async () => { await api('POST', 'voda/refresh'); toast('Stahuji řeky, potoky a rybníky z ČÚZK – trvá to 5–15 minut'); closeAll() };
   ($('#bDop') || {}).onclick = async () => { await api('POST', 'doprava/refresh'); toast('Stahuji dálnice a železnice z OpenStreetMap – trvá to pár minut, pak obnovte stránku'); closeAll() };
+  $('#bmkCopy').onclick = async () => { try { await navigator.clipboard.writeText(bookmarklet()); toast('Adresa záložky zkopírována') } catch (e) { toast('Kopírování prohlížeč nepovolil') } };
   $('#bmk').onclick = e => { e.preventDefault(); toast('Tlačítko přetáhněte myší na lištu záložek – použijete ho pak na stránce iDNES') };
   $('#bScrape').onclick = async () => { try { await api('POST', 'scrape') } catch (err) { return toast(err.message) } toast(S ? 'Stahování spuštěno na GitHubu – nové inzeráty se na webu objeví za 15–60 minut' : 'Stahování spuštěno – inzeráty budou přibývat'); closeAll(); HEALTH = await api('GET', 'health'); renderList() };
 }

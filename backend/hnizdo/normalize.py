@@ -55,15 +55,17 @@ def find_town(text, psc=None, okres=None):
     if not okres:
         m = re.search(r"okres\s+([^,]+)", t)
         okres = m.group(1).strip() if m else None
-    parts = [p.strip() for p in re.split(r"[,\-–()]", t) if p.strip()]
-    for p in parts + [re.sub(r"\s+\d+$", "", p) for p in parts]:
-        p = re.sub(r"^(obec|mesto|ulice)\s+", "", p)
+    coarse = [p.strip() for p in re.split(r"[,–()]|\s-\s", t) if p.strip()]       # „Morkovice-Slížany“, „Frýdek-Místek“ drží pohromadě
+    parts = list(dict.fromkeys(coarse + [p.strip() for p in re.split(r"[,\-–()]", t) if p.strip()]))
+    cands = [re.sub(r"^(obec|mesto|ulice)\s+", "", p) for p in parts + [re.sub(r"\s+\d+$", "", p) for p in parts]]
+    if okres:          # nejdřív jen obce ve správném okrese (ulice se může jmenovat jako jiná obec)
+        for p in cands:
+            cc = [o for o in by_name.get(p, []) if norm(o["okres"]).startswith(norm(okres))]
+            if cc:
+                return cc[0]
+    for p in cands:
         c = by_name.get(p)
         if c:
-            if okres:
-                cc = [o for o in c if norm(o["okres"]).startswith(norm(okres))]
-                if cc:
-                    return cc[0]
             return max(c, key=lambda o: o["pop"])
     if t.startswith("praha"):
         return by_name["praha"][0]
@@ -201,7 +203,10 @@ def label_params(ad, pairs):
             continue
         if n.startswith("uzitn") or n in ("plocha", "obytna plocha", "podlahova plocha") or n.startswith("plocha domu") or n.startswith("velikost"):
             ad.setdefault("area", to_int(v))
-        elif "pozemk" in n or "parcel" in n or n.startswith("plocha zahrady") or n == "vymera":
+        elif n.startswith("plocha zahrady"):
+            if not ad.get("land"):
+                ad["land"] = to_int(v)             # zahrada je jen část pozemku – celkovou výměru nepřepisovat
+        elif "pozemk" in n or "parcel" in n or n == "vymera":
             ad["land"] = to_int(v) or ad.get("land")
         elif n.startswith("stav objektu") or n == "stav":
             ad["cond"] = pick(v, COND) or ad.get("cond")
