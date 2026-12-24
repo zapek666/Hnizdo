@@ -21,13 +21,14 @@ class Bazos(Scraper):
         path = PATH.get((offer, cat))
         if not path:
             return
-        from .. import config
-        for page in range(config.MAX_PAGES):
-            url = BASE + path + (f"{page * 20}/" if page else "")
+        off = 0
+        for _ in range(2000):         # končí na konci výpisu nebo u inzerátů starších než limit (řazeno od nejnovějších)
+            url = BASE + path + (f"{off}/" if off else "")
             s = soup(self.http.get(url).text)
             rows = s.select("div.inzeraty")
             if not rows:
                 break
+            off += len(rows)          # Bazoš dává 40 inzerátů na stránku (dříve 20)
             for r in rows:
                 a = r.select_one("h2.nadpis a") or r.select_one(".nadpis a")
                 if not a:

@@ -1,10 +1,11 @@
 """iDNES Reality, České reality, eReality, RealityMix – HTML portály.
 Výpis: stránky s odkazy na detail (regulární výraz). Detail: obecný parser (nadpis, cena, GPS, tabulky parametrů, popis).
 Když server změní adresy, upravte jen slovník PORTALS – nic dalšího není potřeba."""
-import re
+import random, re
 from urllib.parse import urljoin
 from .base import Scraper, generic_detail
 from .. import config
+from ..normalize import parse_date
 
 PORTALS = {
     "idnes": {
@@ -24,11 +25,10 @@ PORTALS = {
         "first_page": 1, "detail": r'href="((?:https://www\.ceskereality\.cz)?/prodej/[^"#?]+?-\d{5,}\.html)"', "base": "https://www.ceskereality.cz",
     },
     "ereality": {
-        "lists": {("prodej", "dum"): "https://www.ereality.cz/prodej/domy?pg={p}",
-                  ("prodej", "pozemek"): "https://www.ereality.cz/prodej/pozemky?pg={p}",
-                  ("prodej", "chata"): "https://www.ereality.cz/prodej/rekreacni-objekty?pg={p}",
-                  ("prodej", "byt"): "https://www.ereality.cz/prodej/byty?pg={p}"},
-        "first_page": 1, "delay": 2.5, "detail": r'href="((?:https://www\.ereality\.cz)?/detail/[^"#?]+)"', "base": "https://www.ereality.cz",
+        # robots.txt eReality zakazuje stránkování (?pg=) – berou se proto jen první stránky výpisů po okresech, od nejnovějších
+        "lists": {("prodej", "dum"): "/prodej/domy", ("prodej", "pozemek"): "/prodej/pozemky", ("prodej", "chata"): "/prodej/rekreacni-objekty",
+                  ("prodej", "byt"): "/prodej/byty", ("pronajem", "dum"): "/pronajem/domy", ("pronajem", "byt"): "/pronajem/byty"},
+        "by_district": True, "delay": 3, "detail": r'href="((?:https://www\.ereality\.cz)?/detail/[^"#?]+)"', "base": "https://www.ereality.cz",
     },
     "realitymix": {
         # pozor: staré adresy /vypis-nabidek/?form[...] web přesměruje na všechny nemovitosti bez filtru
@@ -53,6 +53,9 @@ class Portal(Scraper):
         if self.cfg.get("delay") and config.REQUEST_DELAY is None:
             self.http.delay = self.cfg["delay"]
         self.rx = re.compile(self.cfg["detail"])
+        if self.cfg.get("by_district"):
+            self.sorted_newest = False       # každý okres je samostatný výpis
+            self.partial = True              # vidíme jen nejnovější část nabídky → chybějící inzeráty nejsou stažené z nabídky
 
     def listing(self, offer, cat):
         tpl = self.cfg["lists"].get((offer, cat))
@@ -60,6 +63,9 @@ class Portal(Scraper):
             return
         from .. import config
         seen = set()
+        if self.cfg.get("by_district"):
+            yield from self._by_district(offer, cat, tpl)
+            return
         for i in range(self.cfg.get("max_pages", config.MAX_PAGES)):
             try:
                 html = self.http.get(tpl.format(p=self.cfg["first_page"] + i)).text
@@ -80,6 +86,28 @@ class Portal(Scraper):
                 # detail je u HTML portálů nutný vždy – výpis neobsahuje spolehlivé parametry
                 yield {"source": self.name, "source_id": sid, "url": l, "offer": offer, "cat": cat, "_needs_detail": True}
 
+    def _by_district(self, offer, cat, path):
+        base, seen = self.cfg["base"], set()
+        krx = re.compile(r'href="(%s/[a-z-]+)"' % re.escape(path))
+        krx2 = re.compile(r'href="(%s/[a-z-]+/[a-z0-9-]+)"' % re.escape(path))
+        kraje = list(dict.fromkeys(krx.findall(self.http.get(base + path).text)))
+        if len(kraje) < 10:
+            self.warnings.append(f"{cat}: na stránce výpisu nenalezen seznam krajů")
+        okresy = []
+        for k in kraje:
+            html = self.http.get(f"{base}{k}?ordr=TIME").text
+            subs = [u for u in dict.fromkeys(krx2.findall(html)) if u.startswith(k + "/")]
+            okresy += subs or [k]
+        random.shuffle(okresy)               # když server běh přeruší, příště přijdou na řadu jiné okresy
+        for u in okresy:
+            html = self.http.get(f"{base}{u}?ordr=TIME").text
+            for l in dict.fromkeys(urljoin(base, m) for m in self.rx.findall(html)):
+                if l in seen:
+                    continue
+                seen.add(l)
+                sid = re.sub(r"[^\w-]", "", l.rstrip("/").rsplit("/", 1)[-1])[-60:]
+                yield {"source": self.name, "source_id": sid, "url": l, "offer": offer, "cat": cat, "_needs_detail": True}
+
     def detail(self, ad):
         html = self.http.get(ad["url"]).text
         ad = generic_detail(ad, html)
@@ -88,4 +116,11 @@ class Portal(Scraper):
             ad["locality"] = loc.group(1)
         elif ad.get("title"):
             ad["locality"] = ad["title"].split(",")[-1]
+        if self.name == "ereality" and not ad.get("listed"):
+            # „Historie ceny 02.09.2026 5.95 mil. 30.10.2026 5.6 mil.“ → první datum = kdy se inzerát objevil
+            t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))
+            m = re.search(r"Historie ceny((?: ?\d{2}\.\d{2}\.\d{4} ?[\d., ]+(?:mil|tis)?\.?)+)", t)
+            ds = [parse_date(x) for x in re.findall(r"\d{2}\.\d{2}\.\d{4}", m.group(1))] if m else []
+            if any(ds):
+                ad["listed"] = min(d for d in ds if d)
         return ad

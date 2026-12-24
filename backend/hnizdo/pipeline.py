@@ -64,6 +64,8 @@ def scrape_source(name, offers=None, cats=None, limit=None):
     nopos = abroad = known = 0
     cutoff = (dt.date.today() - dt.timedelta(days=config.MAX_AGE_DAYS)).isoformat()
     STATUS["active"][name] = 0
+    if getattr(s, "partial", False):
+        PARTIAL.add(name)
     try:
         for offer in offers or config.OFFERS:
             for cat in cats or config.CATEGORIES:
@@ -139,6 +141,7 @@ def scrape_source(name, offers=None, cats=None, limit=None):
                     errs.append(f"{CATN.get(cat, cat)}: {e}")
                     log.warning("%s / %s: %s", name, cat, e)
     except RateLimited as e:
+        PARTIAL.add(name)
         if found == 0:
             errs.append(f"{BLOCKED} – server odmítá automatické stahování už u prvního dotazu ({e}). "
                         f"Další pokus za {BLOCK_PAUSE_H} h, zdroj můžete vypnout v Nastavení – inzeráty realitek bývají i na Sreality.")
@@ -175,6 +178,7 @@ def _paused(name):
 
 
 DEADLINE = 0
+PARTIAL = set()             # servery, u kterých jsme viděli jen část nabídky (omezení serveru) → jejich inzeráty neskrývat
 INCOMPLETE = set()          # servery, které v tomto běhu nestihly projít všechno (časový limit)
 FLAG = config.DB_PATH.parent / "import-neuplny.txt"
 
@@ -196,7 +200,7 @@ def scrape_all():
         with ThreadPoolExecutor(max_workers=max(1, len(names))) as ex:
             for f, n in [(ex.submit(scrape_source, n), n) for n in names]:
                 res = f.result(); tot += res[1]
-                if res[0] > 0 and n not in INCOMPLETE:   # nic nestaženo / nedoběhlo → jeho inzeráty nemazat
+                if res[0] > 0 and n not in INCOMPLETE and n not in PARTIAL:   # nic nestaženo / nedoběhlo → jeho inzeráty nemazat
                     ok.add(n)
         off = db.deactivate_stale(config.DEACTIVATE_AFTER_H, ok, config.MAX_AGE_DAYS)
         log.info("Stahování dokončeno: %s nových, %s staženo z nabídky", tot, off)
