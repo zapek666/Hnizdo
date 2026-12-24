@@ -163,11 +163,11 @@ def scrape_source(name, offers=None, cats=None, limit=None):
 
 
 BLOCKED = "zablokováno"
-BLOCK_PAUSE_H = 24
+BLOCK_PAUSE_H = 6
 
 
 def _paused(name):
-    """Server, který při minulém běhu odmítl hned první dotaz, se 24 h nezkouší (neopakovat zbytečně blokované dotazy)."""
+    """Server, který při minulém běhu odmítl hned první dotaz, se 6 h nezkouší (neopakovat zbytečně blokované dotazy)."""
     for r in db.last_runs():
         if r["source"] == name and (r.get("error") or "").startswith(BLOCKED):
             try:

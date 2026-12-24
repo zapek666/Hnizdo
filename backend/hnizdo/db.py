@@ -91,6 +91,12 @@ def reset_hist(key, price):
         c.execute("INSERT INTO price_hist VALUES(?,?,?)", (key, now()[:10], price))
 
 
+def ok_runs(source):
+    """Běhy, které server prošly celý bez chyby (ruční importy z prohlížeče se nepočítají – mají jen pár inzerátů)."""
+    with tx() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM runs WHERE source=? AND error IS NULL AND found>100 ORDER BY id DESC LIMIT 5", (source,))]
+
+
 def is_skipped(key):
     with tx() as c:
         return c.execute("SELECT 1 FROM skipped WHERE key=?", (key,)).fetchone() is not None

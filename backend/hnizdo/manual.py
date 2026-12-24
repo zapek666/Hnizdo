@@ -12,7 +12,7 @@ from urllib.parse import urlparse, urljoin
 from . import db, money, config
 from .normalize import finalize, to_int, cat_from_title, sub_from_title, infer_from_text
 from .scrapers.base import generic_detail, soup
-from .scrapers.portals import PORTALS
+from .scrapers.portals import PORTALS, idnes_detail
 from .pipeline import _from_title, find_group
 
 HOSTS = {urlparse(c["base"]).netloc.replace("www.", ""): n for n, c in PORTALS.items()}
@@ -57,28 +57,12 @@ def _store(name, ad, full):
     return res
 
 
-def _idnes_detail(ad, html):
-    """iDNES: obec z podtitulku, poloha z JSON mapy na stránce (jen bod tohoto inzerátu, ne „podobných“ nemovitostí)."""
-    s = soup(html)
-    info = s.select_one(".b-detail__info")
-    if info:
-        ad["locality"] = " ".join(info.get_text(" ").split())
-    ad.pop("lat", None); ad.pop("lon", None)
-    js = s.find("script", attrs={"data-maptiler-json": True})
-    try:
-        for f in json.loads(js.string)["geojson"]["features"]:
-            if f["properties"].get("id") == ad["source_id"]:
-                ad["lon"], ad["lat"] = f["geometry"]["coordinates"][:2]
-    except (AttributeError, KeyError, TypeError, ValueError):
-        pass
-
-
 def _detail(name, url, html):
     offer, cat = _offer_cat(url)
     ad = {"source": name, "source_id": _sid(url), "url": url.split("#")[0], "offer": offer, "cat": cat}
     ad = generic_detail(ad, html)
     if name == "idnes":
-        _idnes_detail(ad, html)
+        idnes_detail(ad, html)
         if ad.get("locality"):
             return [(_store(name, ad, True), ad)]
     loc = re.search(r'"(?:addressLocality|locality)"\s*:\s*"([^"]+)"', html)
