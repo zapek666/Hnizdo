@@ -56,6 +56,7 @@ jobs:
       - run: pip install -r backend/requirements.txt
 
       - name: Databáze z minulého běhu
+        id: db
         uses: actions/cache/restore@v4
         with:
           path: backend/data/hnizdo.sqlite
@@ -67,7 +68,7 @@ jobs:
         run: python -m hnizdo sync-config
 
       - name: Stažení inzerátů
-        if: env.MODE == 'full'
+        if: env.MODE == 'full' || steps.db.outputs.cache-matched-key == ''
         run: python -m hnizdo scrape
 
       - name: E-mailové reporty

@@ -19,7 +19,8 @@ _load_env()
 
 
 def env(k, d=None):
-    return os.environ.get(k, d)
+    v = os.environ.get(k)
+    return d if v is None or v.strip() == "" else v      # prázdná hodnota (např. nevyplněný GitHub Secret) = výchozí
 
 
 DB_PATH = Path(env("HNIZDO_DB", str(ROOT / "backend" / "data" / "hnizdo.sqlite")))
