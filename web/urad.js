@@ -120,7 +120,9 @@ window.Urad = function (X) {
       const under = [], over = [];
       for (const f of this._data) {
         if (f.g.paths) {
-          const ll = f.g.paths.map(p => p.map(c => [c[1], c[0]])), s = f.p.sty(f.a), w = s.op ? 2 * s.op / mpp : 0;
+          let ll = f.g.paths.map(p => p.map(c => [c[1], c[0]])); const s = f.p.sty(f.a), w = s.op ? 2 * s.op / mpp : 0;
+          if (s.vn && z >= 17 && vnT.size) ll = ll.flatMap(p => { const o = []; let r = []; for (const c of dens(p, .02)) if (vnT.has(tkey(c[0], c[1]))) { if (r.length > 1) o.push(r); r = [] } else r.push(c); if (r.length > 1) o.push(r); return o });
+          if (!ll.length) continue;
           if (w >= 3) under.push(L.polyline(ll, { pane: 'uradv', renderer: rend(), color: s.oc || s.c, weight: w, opacity: .22, lineCap: 'butt', interactive: false }));
           if (s.w) over.push(L.polyline(ll, { pane: 'uradv', renderer: rend(), color: s.c, weight: s.w, opacity: .95, dashArray: s.d, interactive: false }));
         } else if (f.g.x) over.push(L.circleMarker([f.g.y, f.g.x], { pane: 'uradv', renderer: rend(), radius: 3.5, color: '#fff', weight: 1.2, fillColor: f.p.c, fillOpacity: 1, interactive: false }));
@@ -166,20 +168,74 @@ window.Urad = function (X) {
      Služba nevrací souřadnice čar, jen obrázek a údaje o prvku v bodě. Proto se na obrázku najdou nakreslená místa,
      porovnají se s hranicemi parcel a u elektřiny se v nich zjistí napětí. */
   const SITE = { el: ['el_ved', 'el_ved_prip'], tel: ['el_kom'], voda: ['voda', 'vod_prip'], kan: ['kan', 'kan_prip'], plyn: ['plyn', 'plyn_prip'] }, R_SITE = 90;
+  async function pixely(svc, l, bb, W) {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 20000);
+    try {
+      const r = await fetch(dtmU(svc, l, bb.join(','), W, W), { signal: ac.signal }); if (!r.ok || !/png/.test(r.headers.get('content-type') || '')) throw new Error('DTM');
+      const im = await createImageBitmap(await r.blob()), cv = document.createElement('canvas'); cv.width = cv.height = W; const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); return x.getImageData(0, 0, W, W).data;
+    } finally { clearTimeout(t) }
+  }
+  // zjednodušení obrázku: jeden bod na čtverec g × g pixelů, nejsytější pixel (šedé jsou jen obrysy provozního prostoru)
+  function bunky(d, W, g) {
+    const seen = {}, o = [];
+    for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { const n = (j * W + i) * 4, a = d[n + 3]; if (a < 90 || Math.max(d[n], d[n + 1], d[n + 2]) - Math.min(d[n], d[n + 1], d[n + 2]) < 70) continue; const u = i / g | 0, v = j / g | 0, k = v * 1000 + u; if (!seen[k]) o.push(seen[k] = { i, j, a, u, v }); else if (a > seen[k].a) Object.assign(seen[k], { i, j, a }) }
+    return o;
+  }
+  // elektrická vedení v bodě obrázku: napětí, dráty nebo kabel, správce a šířka ochranného pásma
+  async function prvky(svc, l, bb, W, p) {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 12000);
+    try {
+      const d = await fetch(dtmU(svc, l, bb.join(','), W, W, { request: 'GetFeatureInfo', query_layers: l, i: p.i, j: p.j, info_format: 'application/json', feature_count: 20 }), { signal: ac.signal }).then(r => r.json());
+      return (d.features || []).map(f => f.properties).filter(a => /^trasa/.test(a.objektovytypnazev || '')).map(a => {
+        const hl = +a.maximalninapetovahladina, kv = parseFloat(String(a.provozninapeti || '').replace(',', '.')) || 0, v = { id: a.id, kv, vn: kv ? kv > 1 : hl >= 2 && hl <= 4, vvn: kv > 35, zem: +a.urovenumisteniobjektuti < 0, iz: +a.izolacevenkovnihovedeni === 1, obec: /místní/.test(a.objektovytypnazev), kdo: a.nazevvlastnika || a.nazevspravce || a.vkladosoba || '' };
+        v.op = opE(v); return v;
+      });
+    } finally { clearTimeout(t) }
+  }
+  // § 46 energetického zákona: kabel v zemi 1 m (nad 110 kV 3 m), dráty nad 1 kV podle napětí a izolace, nízké napětí na sloupech žádné. Obecní sítě (veřejné osvětlení) pod něj nespadají.
+  const opE = v => v.obec ? 0 : v.zem ? (v.kv > 110 ? 3 : 1) : !v.vn ? 0 : v.iz && v.kv <= 110 ? (v.kv > 35 ? 5 : 2) : opV(v.kv);
+
+  /* ---------- ochranná pásma elektrických vedení v mapě ----------
+     Čáry z obrázku se projdou po souvislých kusech, na každých zhruba 45 m se služba zeptá na napětí a kolem čáry se vybarví pásmo.
+     Kde se sousední odpovědi liší, zeptá se ještě mezi nimi. */
+  const fronta = []; let bezi = 0; const radou = fn => new Promise((ok, no) => { const jed = () => { bezi++; fn().then(ok, no).finally(() => { bezi--; fronta.length && fronta.shift()() }) }; bezi < 6 ? jed() : fronta.push(jed) });
+  async function pasma(bb, W, g, S, stop) {
+    const c = bunky(await pixely('dtm_ti_ver', 'el_ved', bb, W), W, g), ix = new Map(c.map(p => [p.v * 1000 + p.u, p])), src = [];
+    const sous = p => { const o = []; for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) { const q = (x || y) && ix.get((p.v + y) * 1000 + p.u + x); if (q) o.push(q) } return o };
+    // vzdálenost po čáře od nejbližšího dotazu
+    const sir = s => { let n = 0, f = [s]; s.t = 0; s.s = s; while (f.length) { const nx = []; for (const p of f) for (const q of sous(p)) if (p.t + 1 < (q.t ?? 1e9)) { q.t = p.t + 1; q.s = s; nx.push(q); n++ } f = nx } return n };
+    const ptej = p => radou(() => stop() ? Promise.resolve([]) : prvky('dtm_ti_ver', 'el_ved', bb, W, p)).then(r => p.r = r.sort((a, b) => b.op - a.op)[0] || null, () => p.r = null);
+    for (const p of c) if ((p.t ?? 1e9) > S) { if (sir(p) > 2) src.push(p) }
+    await Promise.all(src.map(ptej)); const op = p => p.s && p.s.r ? p.s.r.op : 0;
+    for (let k = 0; k < 2 && !stop(); k++) {
+      const no = []; for (const p of c) if (p.t > 3 && sous(p).some(q => q.s !== p.s && op(q) !== op(p)) && !no.some(q => Math.abs(q.u - p.u) + Math.abs(q.v - p.v) < 8)) no.push(p);
+      await Promise.all(no.map(ptej)); no.forEach(sir);
+    }
+    return c.filter(p => op(p) > 0).map(p => ({ i: p.i, j: p.j, v: p.s.r }));
+  }
+  const vnT = new Set(), tkey = (la, lo) => { const p = P3(L.latLng(la, lo)); return Math.floor((p.x + 20037508.34) / 305.748) + ',' + Math.floor((20037508.34 - p.y) / 305.748) };
+  const _pt = new Map();
+  const Pasma = L.GridLayer.extend({
+    createTile(co, done) {
+      const cv = document.createElement('canvas'), z = co.z, T = 40075016.68 / 2 ** z, M = 18, x0 = co.x * T - 20037508.34, y1 = 20037508.34 - co.y * T, sc = 1 / Math.cos(L.CRS.EPSG3857.unproject(L.point(x0, y1 - T / 2)).lat * Math.PI / 180), m = M * sc, bb = [x0 - m, y1 - T - m, x0 + m + T, y1 + m];
+      const mpp = z >= 18 ? .262 : .31, W = Math.round((T + 2 * m) / mpp), px = (T + 2 * m) / W, k = [z, co.x, co.y].join('/'), g = Math.round(1.6 / px); cv.width = cv.height = 512;
+      if (!_pt.has(k)) _pt.set(k, pasma(bb, W, g, Math.round(45 * sc / px / g), () => !this._map).then(r => { if (!this._map) throw 0; return r }).catch(e => { _pt.delete(k); throw e }));
+      _pt.get(k).then(r => {
+        const x = cv.getContext('2d'), q = 512 / T;
+        for (const kab of [1, 0]) { x.fillStyle = kab ? '#e00000' : '#d98200'; for (const p of r) if (!p.v.vvn && (p.v.zem ? 1 : 0) === kab) { x.beginPath(); x.arc((bb[0] + (p.i + .5) * px - x0) * q, (y1 - bb[3] + (p.j + .5) * px) * q, Math.max(p.v.op, 1) * sc * q, 0, 7); x.fill() } }
+        if (r.some(p => !p.v.vvn && !p.v.zem)) { vnT.add(z === 17 ? co.x + ',' + co.y : (co.x >> z - 17) + ',' + (co.y >> z - 17)); this.o.zmena() }
+        done(null, cv);
+      }, () => done(null, cv));
+      return cv;
+    }
+  });
   const _dt = {}; const sitDtm = (la, lo) => _dt[la + ',' + lo] ||= (async () => {
     const par = await parcels(la, lo).catch(() => []), c = P3(L.latLng(la, lo)), sc = 1 / Math.cos(la * Math.PI / 180), h = R_SITE * sc, W = 1080, bb = [c.x - h, c.y - h, c.x + h, c.y + h], px = 2 * h / W;
     const ll = (i, j) => { const p = L.CRS.EPSG3857.unproject(L.point(bb[0] + (i + .5) * px, bb[3] - (j + .5) * px)); return [p.lat, p.lng] };
     const scan = async (svc, l) => {
-      const ac = new AbortController(), t = setTimeout(() => ac.abort(), 20000);
-      try {
-        const r = await fetch(dtmU(svc, l, bb.join(','), W, W), { signal: ac.signal }); if (!r.ok || !/png/.test(r.headers.get('content-type') || '')) throw new Error('DTM');
-        const im = await createImageBitmap(await r.blob()), cv = document.createElement('canvas'); cv.width = cv.height = W; const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
-        const d = x.getImageData(0, 0, W, W).data, seen = {}, o = [];
-        // jeden bod na čtverec 1,5 × 1,5 m, nejsytější pixel (šedé jsou jen obrysy provozního prostoru)
-        for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { const n = (j * W + i) * 4, a = d[n + 3]; if (a < 90 || Math.max(d[n], d[n + 1], d[n + 2]) - Math.min(d[n], d[n + 1], d[n + 2]) < 70) continue; const k = (j / 9 | 0) * 1000 + (i / 9 | 0); if (!seen[k]) o.push(seen[k] = { i, j, a, svc, l }); else if (a > seen[k].a) Object.assign(seen[k], { i, j, a }) }
-        for (const p of o) { [p.la, p.lo] = ll(p.i, p.j); p.d = Math.hypot((p.la - la) * 111200, (p.lo - lo) * 111320 / sc) }
-        return o;
-      } finally { clearTimeout(t) }
+      const o = bunky(await pixely(svc, l, bb, W), W, 9);
+      for (const p of o) { p.svc = svc; p.l = l;[p.la, p.lo] = ll(p.i, p.j); p.d = Math.hypot((p.la - la) * 111200, (p.lo - lo) * 111320 / sc) }
+      return o;
     };
     const out = { par, any: 0 };
     await Promise.all(Object.entries(SITE).map(async ([k, [a, b]]) => { const r = await Promise.all([scan('dtm_ti_ver', a), b ? scan('dtm_pripojky', b).catch(() => []) : []]); out[k] = r.flat(); out.any += out[k].length }));
@@ -190,9 +246,7 @@ window.Urad = function (X) {
     const pick = []; for (const [, p] of cand.sort((a, b) => a[0] - b[0])) if (pick.length < 40 && !pick.some(q => q.l === p.l && Math.hypot(q.i - p.i, q.j - p.j) < 32)) pick.push(p);
     const jobs = [...pick]; out.ved = [];
     await Promise.all([0, 1, 2, 3, 4, 5].map(async () => { for (let p; p = jobs.pop();) { try {
-      const ac = new AbortController(), t = setTimeout(() => ac.abort(), 12000), d = await fetch(dtmU(p.svc, p.l, bb.join(','), W, W, { request: 'GetFeatureInfo', query_layers: p.l, i: p.i, j: p.j, info_format: 'application/json', feature_count: 20 }), { signal: ac.signal }).then(r => r.json()); clearTimeout(t);
-      for (const f of d.features || []) { const a = f.properties; if (!/^trasa/.test(a.objektovytypnazev || '')) continue; const kv = parseFloat(String(a.provozninapeti || '').replace(',', '.')), hl = +a.maximalninapetovahladina;
-        out.ved.push({ p, id: a.id, kv: kv || 0, vn: kv ? kv > 1 : hl >= 2 && hl <= 4, vvn: kv > 35, zem: +a.urovenumisteniobjektuti < 0, kdo: a.nazevvlastnika || a.nazevspravce || a.vkladosoba || '' }) }
+      out.ved.push(...(await prvky(p.svc, p.l, bb, W, p)).map(v => ({ ...v, p })));
     } catch (e) { } } }));
     return out;
   })().catch(e => { delete _dt[la + ',' + lo]; throw e });
@@ -332,7 +386,7 @@ window.Urad = function (X) {
 
   /* ---------- seznam vrstev ---------- */
   const sw = (c, t) => `<span><i style="background:${c}"></i>${t}</span>`, hat = c => `repeating-linear-gradient(135deg,${c} 0 2px,transparent 2px 5px)`;
-  const V_ELEC = s => { const v = volt(s.napeti); return { c: v > 220 ? '#8a1c9c' : v > 110 ? '#c2185b' : v > 35 ? '#e0432b' : '#a8660a', w: v > 110 ? 2.6 : v > 35 ? 2.2 : 1.5, op: opV(v) } };
+  const V_ELEC = s => { const v = volt(s.napeti); return { c: v > 220 ? '#8a1c9c' : v > 110 ? '#c2185b' : v > 35 ? '#e0432b' : '#a8660a', w: v > 110 ? 2.6 : v > 35 ? 2.2 : 1.5, op: opV(v), vn: v <= 35 } };
   const DEF = [
     ['Pozemky a územní plány', [
       ['kat', 'Katastrální mapa', 16, 'Hranice a čísla parcel, budovy.', () => new Dyn((bb, w, h) => KN + '?' + new URLSearchParams({ service: 'WMS', version: '1.1.1', request: 'GetMap', styles: '', format: 'image/png', transparent: true, srs: 'EPSG:3857', width: w, height: h, bbox: bb, layers: X.sat() ? 'KN_I' : 'KN' }), { min: 16, op: 1, pane: 'uradk', k: 1 })],
@@ -344,8 +398,10 @@ window.Urad = function (X) {
       ['opvz', 'Ochrana zdrojů pitné vody', 9, 'Omezuje stavby, jímky, vrty i hnojení.', () => new Dyn(exp(VUV, own([[2, fill([0, 128, 128, 90], 'esriSFSSolid', [0, 110, 110, 255])], [3, fill([0, 160, 150, 90], 'esriSFSSolid', [0, 110, 110, 255])]])), { min: 9, op: .8 }), 'rgba(0,150,140,.4)'],
     ]],
     ['Sítě a ochranná pásma', [
-      ['el', 'Elektrické vedení a sloupy', 10, sw('#8a1c9c', '400 kV') + sw('#c2185b', '220 kV') + sw('#e0432b', '110 kV') + sw('#a8660a', 'vysoké napětí do 35 kV') + sw('#e00000', 'všechna vedení včetně nízkého napětí a kabelů, po větším přiblížení') + 'Světlý pruh je ochranné pásmo, tečky jsou stožáry.',
-        () => L.layerGroup([new Vec({ min: 10, parts: z => [{ id: 88, f: 'napeti', where: z < 12.5 ? 'napeti IS NOT NULL' : '', sty: V_ELEC }, ...(z >= 14.5 ? [{ id: 87, f: 'OBJECTID', pt: 1, c: '#7a4a08' }] : [])] }), new Dopl(), ...Dtm('el_ved', 'el_ved_prip')]), '#e00000'],
+      ['el', 'Elektrické vedení a sloupy', 10, sw('#8a1c9c', '400 kV') + sw('#c2185b', '220 kV') + sw('#e0432b', '110 kV') + sw('#a8660a', 'vysoké napětí do 35 kV') + sw('#e00000', 'všechna vedení včetně nízkého napětí a kabelů, po větším přiblížení') + '<b>Ochranná pásma</b>' + sw('rgba(217,130,0,.45)', 'dráty vysokého napětí, 7 m na každou stranu, izolované 2 m') + sw('rgba(224,0,0,.4)', 'kabel v zemi, 1 m') + 'U velmi vysokého napětí 12 až 20 m v barvě vedení. Dráty nízkého napětí pásmo ze zákona nemají. Podrobná pásma se ukážou od přiblížení na jednotlivé domy. Tečky jsou stožáry.',
+        () => { const vec = new Vec({ min: 10, parts: z => [{ id: 88, f: 'napeti', where: z < 12.5 ? 'napeti IS NOT NULL' : '', sty: V_ELEC }, ...(z >= 14.5 ? [{ id: 87, f: 'OBJECTID', pt: 1, c: '#7a4a08' }] : [])] });
+          const pas = new Pasma({ pane: 'uradp', minZoom: 17, maxZoom: 20, minNativeZoom: 17, maxNativeZoom: 18, opacity: .38, updateWhenZooming: false, updateWhenIdle: true, keepBuffer: 1, className: 'upas' }); pas.o = { zmena: () => { clearTimeout(pas._zt); pas._zt = setTimeout(() => vec._map && vec._draw(), 200) } };
+          return L.layerGroup([vec, pas, new Dopl(), ...Dtm('el_ved', 'el_ved_prip')]) }, '#e00000'],
       ['tel', 'Telefon a internet', 14.7, 'Kabely a dráty CETIN a dalších operátorů.', () => L.layerGroup(Dtm('el_kom')), '#c000ff'],
       ['vk', 'Vodovod a kanalizace', 14.7, sw('#0060e0', 'vodovod') + sw('#9a6000', 'kanalizace'), () => L.layerGroup(Dtm('voda,kan', 'vod_prip,kan_prip')), '#0060e0'],
       ['plyn', 'Plyn a teplo v obci', 14.7, sw('#40e000', 'plyn') + sw('#ff8000', 'teplo'), () => L.layerGroup(Dtm('plyn,teplo', 'plyn_prip')), '#40e000'],
@@ -370,7 +426,7 @@ window.Urad = function (X) {
     ]]
   ];
   const ALL = DEF.flatMap(g => g[1]), on = store.get('urad', {}), live = {}, opened = {};
-  for (const [n, z, e] of [['urad', 401], ['uradh', 401], ['uradk', 406], ['uradv', 407]]) { map.createPane(n).style.zIndex = z; map.getPane(n).style.pointerEvents = 'none' } map.getPane('uradh').style.opacity = .6;
+  for (const [n, z, e] of [['urad', 401], ['uradh', 401], ['uradk', 406], ['uradp', 406], ['uradv', 407]]) { map.createPane(n).style.zIndex = z; map.getPane(n).style.pointerEvents = 'none' } map.getPane('uradh').style.opacity = .6;
   function set(k, v) {
     const d = ALL.find(x => x[0] === k); if (!d) return; v ? on[k] = 1 : delete on[k]; store.set('urad', on);
     if (v && !live[k]) (live[k] = d[4]()).addTo(map); else if (!v && live[k]) { live[k].remove(); delete live[k] }
@@ -395,6 +451,16 @@ window.Urad = function (X) {
   // každá kontrola vrací seznam nálezů [závažnost, nadpis, vysvětlení]; prázdný seznam = bez nálezu. bad = vážné, warn = pozor, info = dobré vědět
   const cp = p => `${p.a.druhcislovanikod === 1 ? 'st. ' : ''}${esc(p.a.cisloparcely)}`, pn = p => `${p.own ? 'tuto parcelu' : 'vedlejší parcelu'} ${cp(p)}`, pi = p => `${p.own ? 'touto parcelou' : 'vedlejší parcelou'} ${cp(p)}`;
   const pd = p => p.own ? '' : `Parcela má ${nf.format(p.a.vymeraparcely)} m² (${DRUH[p.a.druhpozemkukod] || ''}). Ověřte, jestli patří k nemovitosti. `;
+  // kolik metrů čtverečních parcely leží v ochranném pásmu drátů vysokého napětí
+  function plocha(dt, p, n) {
+    const V = dt.ved.filter(v => v.vn && !v.zem), T = dt.ved.filter(v => !(v.vn && !v.zem)); if (!V.length) return '';
+    // bod čáry patří k vysokému napětí, když je nejbližší zjištěný bod vysoké napětí
+    const nej = (q, a) => a.reduce((m, v) => { const d = Math.hypot(v.p.i - q.i, v.p.j - q.j); return d < m[0] ? [d, v] : m }, [1e9, null]), body = [];
+    for (const q of dt.el) { if (q.in[n] > 21) continue; const a = nej(q, V); if (a[0] < 60 && a[0] <= nej(q, T)[0]) body.push([q.la, q.lo, a[1].op]) }
+    const f = p.r.flat(), ys = f.map(c => c[1]), xs = f.map(c => c[0]), ky = 111200, y0 = Math.min(...ys), kx = 111320 * Math.cos(y0 * Math.PI / 180), h = Math.max(1, Math.sqrt(p.a.vymeraparcely / 12000)); let s = 0;
+    for (let y = y0; y <= Math.max(...ys); y += h / ky) for (let x = Math.min(...xs); x <= Math.max(...xs); x += h / kx) if (body.some(b => Math.hypot((b[0] - y) * ky, (b[1] - x) * kx) <= b[2]) && inPoly(y, x, p.r)) s += h * h;
+    return s < 5 ? '' : `V ochranném pásmu leží asi ${nf.format(s < 100 ? Math.round(s / 5) * 5 : Math.round(s / 10) * 10)} m² parcely. `;
+  }
   function checks(la, lo) {
     const q = (u, m, p) => at(u, la, lo, m, p);
     return {
@@ -418,13 +484,14 @@ window.Urad = function (X) {
         const hit = new Set();
         par.forEach((p, i) => {
           if (!dt) return; const uv = dt.ved.filter(v => v.p.in[i] < -.7), u = f => uv.find(f), kv = v => v.kv ? ' ' + String(v.kv).replace('.', ',') + ' kV' : '', kdo = v => v.kdo ? ` Správce: ${esc(v.kdo.trim().replace(/\.$/, ''))}.` : '';
-          const vn = u(v => v.vn && !v.zem), vk = u(v => v.vn && v.zem), nn = u(v => !v.vn && !v.zem), nk = u(v => !v.vn && v.zem), bl = vn ? null : dt.ved.filter(v => v.vn && !v.zem && v.p.in[i] <= 7).sort((a, b) => a.p.in[i] - b.p.in[i])[0], w = v => opV(v.kv);
-          if (vn || bl) { const v = vn || bl; hit.add(v.vvn ? v.kv : 0); o.push([vn ? 'bad' : 'warn', `Vysoké napětí${kv(v)} ${vn ? 'vede přes' : 'zasahuje ochranným pásmem na'} ${pn(p)}`, `${pd(p)}Do ${w(v)} m od krajního vodiče se bez souhlasu správce sítě nesmí stavět a stromy tam mohou mít nejvýš 3 m.${w(v) === 7 ? ' U vedení z doby před rokem 1995 je pásmo 10 m.' : ''}${kdo(v)}`]) }
+          const vn = u(v => v.vn && !v.zem), vk = u(v => v.vn && v.zem), nn = u(v => !v.vn && !v.zem && !v.obec), nk = u(v => !v.vn && v.zem && !v.obec), vo = u(v => v.obec), bl = vn ? null : dt.ved.filter(v => v.vn && !v.zem && v.p.in[i] <= v.op).sort((a, b) => a.p.in[i] - b.p.in[i])[0], w = v => v.op;
+          if (vn || bl) { const v = vn || bl; hit.add(v.vvn ? v.kv : 0); o.push([vn ? 'bad' : 'warn', `Vysoké napětí${kv(v)} ${vn ? 'vede přes' : 'zasahuje ochranným pásmem na'} ${pn(p)}`, `${pd(p)}${plocha(dt, p, i)}Do ${w(v)} m od krajního vodiče se bez souhlasu správce sítě nesmí stavět a stromy tam mohou mít nejvýš 3 m.${w(v) === 7 ? ' U vedení z doby před rokem 1995 je pásmo 10 m.' : ''}${kdo(v)}`]) }
           if (vk) o.push(['warn', `Podzemní kabel vysokého napětí${kv(vk)} pod ${pi(p)}`, `${pd(p)}Do 1 m od kabelu se bez souhlasu správce nesmí stavět ani kopat.${kdo(vk)}`]);
           // na parcele domu jde o jeho vlastní připojení
           if (p.a.druhpozemkukod === 13) return;
-          if (nn) o.push(['warn', `Dráty nízkého napětí vedou přes ${pn(p)}`, `${pd(p)}Může to být přípojka domu nebo vedení k sousedům. Omezuje stavbu a vysoké stromy a správce k němu musí mít přístup.${kdo(nn)}`]);
+          if (nn) o.push(['warn', `Dráty nízkého napětí vedou přes ${pn(p)}`, `${pd(p)}Může to být přípojka domu nebo vedení k sousedům. Ochranné pásmo ze zákona nemá, ale stavba i stromy od něj musí mít bezpečný odstup a správce k němu musí mít přístup.${kdo(nn)}`]);
           if (nk) o.push(['info', `Kabel nízkého napětí pod ${pi(p)}`, `${pd(p)}Může to být i přípojka domu. Do 1 m od kabelu se bez souhlasu správce nesmí stavět ani kopat.${kdo(nk)}`]);
+          if (vo) o.push(['info', `Obecní elektrická síť ${vo.zem ? 'pod' : 'nad'} ${pi(p)}`, `${pd(p)}Obvykle veřejné osvětlení. Před stavbou nebo kopáním se zeptejte obce.${kdo(vo)}`]);
         });
         for (const p of par) {
           let m = null; for (const x of L1) { if (uplne && x.v <= 35 || hit.has(x.v)) continue; const w = opV(x.v), d = overlap(x.p, p.r, la, lo); if (d <= w && (!m || d < m.d)) m = { d, w, x } }
