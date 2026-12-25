@@ -139,41 +139,101 @@ window.Urad = function (X) {
     return best;
   }
 
-  /* ---------- hluk ze silnic, které úřední mapa nemá: dopočet z provozu (tools/provoz.py) ---------- */
-  let _pv; const provoz = () => _pv ||= fetch('data/provoz.json').then(r => { if (!r.ok) throw 0; return r.json() }).then(d => d.s.map(r => {
-    const ll = []; let a = 90, b = 180, c = -90, e = -180;
-    for (let i = 5; i < r.length; i += 2) { ll.push([r[i], r[i + 1]]); a = Math.min(a, r[i]); c = Math.max(c, r[i]); b = Math.min(b, r[i + 1]); e = Math.max(e, r[i + 1]) }
-    return { ref: r[0], cls: r[1], sv: r[2], e: r[3], st: r[4], ll, bb: [a, b, c, e] };
-  })).catch(e => { _pv = null; throw e });
-  const hl = (e, s) => { s = Math.max(s, 12); return e + 15.8 - 10 * Math.log10(s) - .0142 * s ** .9 + Math.min(0, 2.5 / s * (34 + 600 / s) - 4.8) };
+  /* ---------- hluk ze silnic, které úřední mapa nemá ----------
+     Úřední hluková mapa (2022) nezahrnuje silnice s menším provozem ani úseky otevřené později. Dopočet: skutečný provoz ze sčítání
+     ŘSD 2025 a metodika RLS-90 pro rovný terén bez domů a protihlukových stěn. Oprava KOR vyrovnává výpočet s úřední mapou
+     tam, kde existuje (porovnáno na 660 úsecích, střední odchylka do 2 dB). */
+  const RSD = 'https://geoportal.rsd.cz/arcgis/rest/services/ScitaniDopravy/MapServer/3/query';
+  const RYCH = { 1: [125, 85], 2: [85, 75], 3: [70, 65], 4: [70, 65] }, KOR = { 1: -3.3, 2: -2.2, 3: -1.3, 4: -1.3 }, lg = Math.log10;
+  function emise(sv, tv, cls) {
+    const [vp, vl] = RYCH[cls], p0 = 100 * tv / sv, lp = 27.7 + 10 * lg(1 + (.02 * vp) ** 3), ll = 23.1 + 12.5 * lg(vl);
+    const f = (m, p) => 37.3 + 10 * lg(m * (1 + .082 * p)) + lp - 37.3 + 10 * lg((100 + (10 ** (.1 * (ll - lp)) - 1) * p) / (100 + 8.23 * p));
+    return 10 * lg((12 * 10 ** (f(.062 * sv, p0) / 10) + 4 * 10 ** ((f(.042 * sv, p0 * .8) + 5) / 10) + 8 * 10 ** ((f(.0115 * sv, Math.min(60, p0 * 1.6)) + 10) / 10)) / 24) + KOR[cls];
+  }
+  const post = async (u, p) => { const r = await fetch(u, { method: 'POST', body: new URLSearchParams({ f: 'json', ...p }) }), d = await r.json(); if (d.error) throw new Error(d.error.message); return d };
+  const kmLL = (a, b) => Math.hypot((a[0] - b[0]) * 111.2, (a[1] - b[1]) * 111.32 * Math.cos(a[0] * Math.PI / 180));
+  const dens = (p, st) => { const o = [p[0]]; for (let i = 1; i < p.length; i++) { const a = p[i - 1], b = p[i], n = Math.max(1, Math.ceil(kmLL(a, b) / st)); for (let k = 1; k <= n; k++) o.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]) } return o };
+  const SEC = new Map(), cov = store.get('hlukCov', {}); let covT;            // úseky už stažené; pokrytí úřední mapou se pamatuje i napříště
+  // které body leží v úřední hlukové mapě (silnice mimo města, pak města)
+  async function official(pts) {
+    const hit = pts.map(() => 0);
+    for (const n of ['Silnice_Ldvn', 'Aglomerace_Silnice_Ldvn']) {
+      const todo = hit.map((h, i) => h ? -1 : i).filter(i => i >= 0), jobs = []; for (let i = 0; i < todo.length; i += 300) jobs.push(todo.slice(i, i + 300));
+      await Promise.all([0, 1, 2, 3].map(async () => { for (let ix; ix = jobs.pop();) { const d = await post(SHM + n + '/ImageServer/getSamples', { geometryType: 'esriGeometryMultipoint', returnFirstValueOnly: true, geometry: JSON.stringify({ points: ix.map(i => [+pts[i][1].toFixed(5), +pts[i][0].toFixed(5)]), spatialReference: { wkid: 4326 } }) }); for (const s of d.samples || []) if (parseInt(s.value) > 0) hit[ix[s.locationId]] = 1 } }));
+    }
+    return hit;
+  }
+  async function pokryti(list) {
+    const add = list.filter(s => !s.parts), pts = []; if (!add.length) return;
+    for (const s of add) { s.d = s.lines.map(l => dens(l, s.cls <= 2 ? .4 : .7)); const n = s.d.reduce((a, l) => a + l.length, 0); if ((cov[s.id] || '').length !== n) { s.at = pts.length; s.d.forEach(l => pts.push(...l)); s.n = n } }
+    if (pts.length) { const h = await official(pts); for (const s of add) if (s.n) cov[s.id] = h.slice(s.at, s.at + s.n).join(''); clearTimeout(covT); covT = setTimeout(() => { try { store.set('hlukCov', cov) } catch (e) { } }, 1500) }
+    for (const s of add) {
+      let o = 0; const c = cov[s.id]; s.parts = [];
+      for (const l of s.d) {
+        const h = [...c.slice(o, o + l.length)].map(Number); o += l.length;
+        // krátká mezera uprostřed úřední mapy bývá tunel, tam se nic nedopočítává
+        for (let i = 0; i < h.length;) { let k = i; while (k < h.length && h[k] === h[i]) k++; if (!h[i] && i && k < h.length && (k - i) * .4 < (s.cls === 1 ? 2.4 : .8)) h.fill(1, i, k); i = k }
+        for (let i = 0; i < l.length - 1;) { let k = i + 1; while (k < l.length - 1 && h[k] === h[i]) k++; if (!h[i]) s.parts.push(l.slice(i, k + 1)); i = k }
+      }
+      delete s.d;
+    }
+  }
+  async function useky(p) {
+    const out = []; let off = 0;
+    for (let i = 0; i < 6; i++) {
+      const d = await post(RSD, { inSR: 4326, outSR: 4326, spatialRel: 'esriSpatialRelIntersects', outFields: 'OBJECTID,PSILNICE,SV,TV,PKOD_TR_K', geometryPrecision: 5, maxAllowableOffset: .00005, orderByFields: 'OBJECTID', resultOffset: off, ...p }), f = d.features || [];
+      for (const x of f) {
+        const a = x.attributes; let s = SEC.get(a.OBJECTID);
+        if (!s && a.SV >= 300 && x.geometry) { const cls = RYCH[a.PKOD_TR_K] ? +a.PKOD_TR_K : 4; SEC.set(a.OBJECTID, s = { id: a.OBJECTID, ref: String(a.PSILNICE || '').trim(), cls, sv: a.SV, e: emise(a.SV, a.TV || 0, cls), lines: x.geometry.paths.map(q => q.map(c => [c[1], c[0]])) }) }
+        if (s) out.push(s);
+      }
+      if (!d.exceededTransferLimit || !f.length) break; off += f.length;
+    }
+    return out;
+  }
+  // nově otevřené dálnice a rychlostní silnice, které sčítání ještě nemá: provoz podle ostatních úseků téže silnice
+  function bezScitani(b, have) {
+    const D = X.dop && X.dop(), o = []; if (!D) return o; const near = new Set(), key = (q, i, j) => Math.round(q[0] / .003 + i) + ',' + Math.round(q[1] / .0045 + j);
+    for (const s of have) if (s.cls <= 2) for (const l of s.lines) for (const q of dens(l, .25)) for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) near.add(key(q, i, j));
+    ['motorway', 'trunk'].forEach(k => (D[k] || []).forEach((c, n) => {
+      const ref = String((D[k + 'Ref'] || [])[n] || ''), l = []; for (let i = 0; i < c.length; i += 2) l.push([c[i], c[i + 1]]); if (l.length < 2) return; let run = [];
+      const end = () => { if (run.length > 4) { const m = have.filter(s => s.ref === ref).map(s => s.sv).sort((a, b) => a - b), sv = m[m.length >> 1] || 15000, cls = k === 'motorway' ? 1 : 2, id = `n${ref}${run[0].map(v => v.toFixed(3))}`; o.push(SEC.get(id) || (SEC.set(id, { id, ref, cls, sv, est: 1, e: emise(sv, sv * .17, cls), lines: [run] }), SEC.get(id))) } run = [] };
+      for (const q of dens(l, .3)) if (b.contains(q) && !near.has(key(q, 0, 0))) run.push(q); else end(); end();
+    }));
+    return o;
+  }
+  const hl = (e, s) => { s = Math.max(s, 12); return e + 15.8 - 10 * lg(s) - .0142 * s ** .9 + Math.min(0, 2.5 / s * (34 + 600 / s) - 4.8) };
   const hd = (e, db) => { if (hl(e, 12) < db) return 0; let a = 12, b = 3000; for (let i = 0; i < 16; i++) { const m = (a + b) / 2; hl(e, m) > db ? a = m : b = m } return a };
   const HP = [[50, '#ffff72'], [55, '#ffc200'], [60, '#e50000'], [65, '#b50000'], [70, '#62146e'], [75, '#001f9c']];
   let _rh; const rendH = () => _rh ||= L.canvas({ pane: 'uradh', padding: .2 });
   const Hluk = L.LayerGroup.extend({
     onAdd(m) { L.LayerGroup.prototype.onAdd.call(this, m); m.on('moveend', this._later, this); this._go() },
-    onRemove(m) { m.off('moveend', this._later, this); clearTimeout(this._t); this.clearLayers(); L.LayerGroup.prototype.onRemove.call(this, m) },
-    _later() { clearTimeout(this._t); this._t = setTimeout(() => this._go(), 120) },
+    onRemove(m) { m.off('moveend', this._later, this); clearTimeout(this._t); this._k = (this._k || 0) + 1; this._bb = null; this.clearLayers(); L.LayerGroup.prototype.onRemove.call(this, m) },
+    _later() { clearTimeout(this._t); this._draw(); this._t = setTimeout(() => this._go(), 350) },
     async _go() {
-      let d; try { d = await provoz() } catch (e) { return } const m = this._map; if (!m) return;
-      const z = m.getZoom(), v = m.getBounds().pad(.15), mpp = 40075016.7 * Math.cos(m.getCenter().lat * Math.PI / 180) / 256 / 2 ** z; this.clearLayers(); if (z < 8) return;
-      const S = v.getSouth() - .02, N = v.getNorth() + .02, W = v.getWest() - .03, E = v.getEast() + .03;
-      const f = d.filter(r => r.st && r.bb[2] > S && r.bb[0] < N && r.bb[3] > W && r.bb[1] < E && (z >= 12 || r.cls <= 2 || z >= 10 && r.sv >= 3000));
+      const m = this._map; if (!m) return; const z = m.getZoom(), v = m.getBounds(), lv = z < 10.5 ? 0 : z < 12.5 ? 1 : 2; if (z < 8) return this.clearLayers();
+      if (this._bb && this._bb.contains(v) && lv <= this._lv) return;
+      const k = this._k = (this._k || 0) + 1, b = v.pad(.25);
+      try {
+        const l = await useky({ where: ["PKOD_TR_K IN ('1','2') AND SV>=3000", "PKOD_TR_K IN ('1','2') OR SV>=3000", 'SV>=500'][lv], geometryType: 'esriGeometryEnvelope', geometry: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(x => x.toFixed(4)).join(',') });
+        l.push(...bezScitani(b, l)); if (k !== this._k) return;
+        l.sort((a, b) => a.cls - b.cls); this._l = l; this._bb = b; this._lv = lv;
+        for (let i = 0; i < l.length; i += 250) { await pokryti(l.slice(i, i + 250)); if (k !== this._k) return; this._draw() }
+      } catch (e) { if (k === this._k) { this._bb = null; if (!this._w) { this._w = 1; X.toast('Provoz silnic z ŘSD teď nejde načíst, hluk je jen z úřední mapy') } } }
+    },
+    _draw() {
+      this.clearLayers(); const m = this._map; if (!m || !this._l || m.getZoom() < 8) return; const z = m.getZoom(), mpp = 40075016.7 * Math.cos(m.getCenter().lat * Math.PI / 180) / 256 / 2 ** z, v = m.getBounds().pad(.2);
+      const f = this._l.filter(s => s.parts && s.parts.length && (z >= 12.5 || s.cls <= 2 || s.sv >= 3000)).flatMap(s => s.parts.filter(p => v.intersects(L.latLngBounds(p).pad(.1))).map(p => [s.e, p]));
       // od nejslabšího pásma po nejsilnější, takže se pásma sousedních silnic spojí
-      for (const [db, c] of HP) for (const r of f) { const w = 2 * hd(r.e, db) / mpp; if (w >= 1.5) this.addLayer(L.polyline(r.ll, { pane: 'uradh', renderer: rendH(), color: c, weight: w, opacity: 1, lineCap: 'round', lineJoin: 'round', noClip: true, smoothFactor: 1, interactive: false })) }
+      for (const [db, c] of HP) for (const [e, p] of f) { const w = 2 * hd(e, db) / mpp; if (w >= 1.5) this.addLayer(L.polyline(p, { pane: 'uradh', renderer: rendH(), color: c, weight: w, opacity: 1, lineCap: 'round', lineJoin: 'round', noClip: true, interactive: false })) }
     }
   });
-  // hluk v bodě ze všech silnic v okolí, které úřední mapa nepokrývá, a nejbližší silnice se sčítaným provozem
+  // hluk v bodě: součet silnic v okolí, které úřední mapa nepokrývá (z každé jen nejhlasitější úsek), a nejbližší silnice
   const hlukAt = async (la, lo) => {
-    const d = await provoz(); let sum = 0, top = null, near = null;
-    for (const r of d) {
-      if (la < r.bb[0] - .018 || la > r.bb[2] + .018 || lo < r.bb[1] - .028 || lo > r.bb[3] + .028) continue;
-      const s = lineD(la, lo, [r.ll.map(c => [c[1], c[0]])]); if (s < 150 && (!near || s < near.s)) near = { r, s };
-      if (r.st && s < 1500) { const x = hl(r.e, s); if (!top || x > top.x) top = { r, s, x }; }
-    }
-    // jedna silnice je v datech na kusy, proto se sčítá jen nejsilnější kus každé silnice
-    const by = {}; for (const r of d) if (r.st && !(la < r.bb[0] - .018 || la > r.bb[2] + .018 || lo < r.bb[1] - .028 || lo > r.bb[3] + .028)) { const s = lineD(la, lo, [r.ll.map(c => [c[1], c[0]])]); if (s < 1500) by[r.ref] = Math.max(by[r.ref] || 0, hl(r.e, s)) }
-    for (const k in by) sum += 10 ** (by[k] / 10);
-    return { db: sum ? 10 * Math.log10(sum) : 0, top, near };
+    const l = await useky({ where: 'SV>=500', geometryType: 'esriGeometryPoint', geometry: lo + ',' + la, distance: 1500, units: 'esriSRUnit_Meter' }); l.push(...bezScitani(L.latLng(la, lo).toBounds(3000), l)); await pokryti(l);
+    const D = p => lineD(la, lo, p.map(q => q.map(c => [c[1], c[0]]))), by = {}; let top = null, near = null;
+    for (const r of l) { const s = D(r.lines); if (s < 150 && (!near || s < near.s)) near = { r, s }; if (r.parts.length) { const d = D(r.parts), x = hl(r.e, d); if (d < 1500) { by[r.ref] = Math.max(by[r.ref] || 0, x); if (!top || x > top.x) top = { r, s: d, x } } } }
+    const sum = Object.values(by).reduce((a, x) => a + 10 ** (x / 10), 0); return { db: sum ? 10 * lg(sum) : 0, top, near };
   };
 
   /* ---------- územní plány (kraje, které výkresy zveřejňují jako mapovou službu) ---------- */

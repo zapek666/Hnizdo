@@ -449,7 +449,7 @@ function initMap() {
   $('#zIn').onclick = () => map.zoomIn(); $('#zOut').onclick = () => map.zoomOut(); $('#zCz').onclick = () => map.fitBounds(CZB);
   renderLegend();
   try {
-    UR = window.Urad && Urad({ map, esc, nf, ic, store, norm, toast, plur, TOWNS: () => TOWNS, sat: () => baseMode === 'sat', panel: renderLayerCtl, toMap: (la, lo, z) => {
+    UR = window.Urad && Urad({ map, esc, nf, ic, store, norm, toast, plur, dop: () => DOP, TOWNS: () => TOWNS, sat: () => baseMode === 'sat', panel: renderLayerCtl, toMap: (la, lo, z) => {
       closeAll(); if (!docked()) { closeDetail(); setTimeout(() => { setView('map'); go() }, 80) } else go();
       function go() { const over = detId && $('#main').dataset.view === 'map' && docked() ? $('#listPane').offsetWidth : 0; map.setView([la, lo], z, { animate: false }); if (over) map.panBy([-over / 2, 0], { animate: false }); markProbe(la, lo) }
     } });

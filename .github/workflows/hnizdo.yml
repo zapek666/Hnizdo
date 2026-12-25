@@ -9,14 +9,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "full = stáhnout inzeráty, web = jen obnovit web, report = poslat reporty, test-email = zkušební e-mail"
+        description: "full = stáhnout inzeráty, web = jen obnovit web, web-hned = obnovit web i během stahování, report = poslat reporty, test-email = zkušební e-mail"
         default: full
   push:
     branches: [main]
     paths: ["config/**", "inbox/**", "web/**", "backend/**"]
 
 concurrency:
-  group: hnizdo-${{ (inputs.mode == 'test-email' || inputs.mode == 'test-idnes' || inputs.mode == 'stav' || inputs.mode == 'databaze' || inputs.mode == 'sidla' || inputs.mode == 'provoz') && 'test' || 'main' }}
+  group: hnizdo-${{ inputs.mode == 'web-hned' && 'web' || (inputs.mode == 'test-email' || inputs.mode == 'test-idnes' || inputs.mode == 'stav' || inputs.mode == 'databaze' || inputs.mode == 'sidla') && 'test' || 'main' }}
   cancel-in-progress: false
 
 permissions:
@@ -71,21 +71,6 @@ jobs:
           git add backend/mapdata/obce.csv web/data/obce.json web/data/sidla.json
           git commit -m "Obce, vesnice a osady z ČÚZK Data50" && git pull --rebase && git push
 
-  provoz:                # provoz a hluk silnic ze sčítání ŘSD (stačí jednou za rok)
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'provoz'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install httpx && python tools/provoz.py
-      - run: |
-          git config user.name "hnizdo-bot"; git config user.email "actions@users.noreply.github.com"
-          git add web/data/provoz.json
-          git commit -m "Provoz a hluk silnic ze sčítání ŘSD" && git pull --rebase && git push
-
   test-idnes:            # jediný dotaz pod vlastním jménem programu: pouští nás iDNES?
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'test-idnes'
     runs-on: ubuntu-latest
@@ -139,7 +124,7 @@ jobs:
               sys.exit(1)
 
   run:
-    if: github.event_name != 'workflow_dispatch' || (inputs.mode != 'test-email' && inputs.mode != 'test-idnes' && inputs.mode != 'stav' && inputs.mode != 'databaze' && inputs.mode != 'sidla' && inputs.mode != 'provoz')
+    if: github.event_name != 'workflow_dispatch' || (inputs.mode != 'test-email' && inputs.mode != 'test-idnes' && inputs.mode != 'stav' && inputs.mode != 'databaze' && inputs.mode != 'sidla')
     runs-on: ubuntu-latest
     timeout-minutes: 350
     environment:
@@ -209,20 +194,21 @@ jobs:
           if [ -n "$SMTP_HOST" ] && [ -n "$MAIL_TO" ]; then python -m hnizdo report ${{ env.MODE == 'report' && '--force' || '' }}; else echo "SMTP není nastavené (Secrets) – reporty se neposílají"; fi
 
       - name: Databáze pro aplikaci na PC
-        if: always()
+        if: always() && inputs.mode != 'web-hned'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash tools/databaze.sh
 
       - name: Uložit databázi
-        if: always()
+        if: always() && inputs.mode != 'web-hned'
         uses: actions/cache/save@v4
         with:
           path: backend/data/hnizdo.sqlite
           key: hnizdo-db-${{ github.run_id }}
 
       - name: Smazat zpracované ruční importy
+        if: inputs.mode != 'web-hned'
         run: |
           if [ -n "$(git status --porcelain inbox 2>/dev/null)" ]; then
             git config user.name "hnizdo-bot"; git config user.email "actions@users.noreply.github.com"
@@ -239,7 +225,9 @@ jobs:
 
       - name: Statický web
         if: always()
-        run: python -m hnizdo export site
+        run: |
+          git pull --rebase --autostash || true      # web z nejnovější verze, i když se za běhu změnila
+          python -m hnizdo export site
 
       - uses: actions/upload-pages-artifact@v3
         if: always()
