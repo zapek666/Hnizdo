@@ -19,7 +19,7 @@ _cache = {}
 def health():
     with db.tx() as c:
         n = c.execute("SELECT COUNT(DISTINCT grp) FROM ads WHERE active=1").fetchone()[0]
-    return {"ok": True, "sources": db.last_runs(), "smtp": bool(config.SMTP_HOST), "status": pipeline.STATUS, "count": n,
+    return {"ok": True, "sources": db.last_runs(), "smtp": bool(config.SMTP_HOST), "status": pipeline.STATUS, "count": n, "mail": db.meta_get("mail"),
             "transport": transport.info(), "water": water.info(), "landuse": landuse.info(), "roads": roads.info()}
 
 

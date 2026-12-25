@@ -104,6 +104,10 @@ jobs:
       SMTP_USER: ${{ secrets.SMTP_USER }}
       SMTP_PASS: ${{ secrets.SMTP_PASS }}
       SMTP_FROM: ${{ secrets.SMTP_USER }}
+      IMAP_HOST: ${{ secrets.IMAP_HOST }}
+      IMAP_USER: ${{ secrets.IMAP_USER }}
+      IMAP_PASS: ${{ secrets.IMAP_PASS }}
+      IMAP_FOLDER: ${{ secrets.IMAP_FOLDER }}
       PYTHONPATH: backend
       TZ: Europe/Prague
     steps:
@@ -137,6 +141,10 @@ jobs:
           cp backend/data/silnice.json backend/mapdata/silnice.json
           git config user.name "hnizdo-bot"; git config user.email "actions@users.noreply.github.com"
           git add backend/mapdata/silnice.json && git commit -m "Výchozí mapová data: silnice I.–III. třídy (ČÚZK)" && git pull --rebase && git push
+
+      - name: Hlídací pes iDNES (e-maily)
+        continue-on-error: true
+        run: python -m hnizdo mail
 
       - name: Stažení inzerátů
         if: env.MODE == 'full' || steps.db.outputs.cache-matched-key == ''

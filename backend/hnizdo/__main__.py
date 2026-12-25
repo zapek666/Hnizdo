@@ -104,6 +104,12 @@ def main(argv):
                         print(f"   {k}: {len(d[k])}")
                 if d.get("missing"): print("   chybí dálnice:", d["missing"])
         return
+    if cmd == "mail":
+        from . import mailin
+        r = mailin.run()
+        print(f"::notice::Hlídací pes iDNES: {'zapnuto' if r['on'] else 'schránka není nastavená'}, zpráv {r['mails']}, inzerátů {r['ads']}, "
+              f"nových {r['new']}, nepřečtených {r['unread']}, chyba: {r['error']}")
+        return
     if cmd == "sync-config":
         from . import github
         return github.sync_config()

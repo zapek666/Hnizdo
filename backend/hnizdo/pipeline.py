@@ -194,6 +194,8 @@ def scrape_all():
     db.clean_skipped(7)       # přeskočené staré inzeráty po týdnu znovu ověřit (mohly být aktualizované)
     tot = 0
     try:
+        from . import mailin
+        tot += mailin.run()["new"]            # e-maily hlídacího psa iDNES
         names = [n for n in config.SOURCES if not _paused(n)]
         for n in set(config.SOURCES) - set(names):
             log.info("%s: minule zablokováno, další pokus až po %s h", n, BLOCK_PAUSE_H)

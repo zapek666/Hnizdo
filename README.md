@@ -152,3 +152,10 @@ poslat do Hnízda ze svého prohlížeče: v **Nastavení → Ruční import z i
 „Do Hnízda“ na lištu záložek. Na stránce iDNES (výpis i detail) pak stačí kliknout na tuto záložku.
 Výpis uloží všechny inzeráty ze stránky (poloha podle obce), detail kompletní údaje s přesnou polohou.
 Ručně uložené inzeráty zůstávají v nabídce 30 dní od posledního uložení.
+
+
+## Hlídací pes iDNES (automaticky z e-mailu)
+
+iDNES blokuje stahování programem, ale sám posílá nové nabídky e-mailem. Hnízdo při každém stahování zkontroluje schránku
+a uloží inzeráty ze zpráv od idnes.cz (jen čte, nic nemaže ani neoznačuje). Použije se schránka z nastavení reportů (SMTP),
+nebo jiná přes `IMAP_HOST`, `IMAP_USER`, `IMAP_PASS` (na GitHubu Secrets, na PC soubor `.env`). Vypnutí: `HNIZDO_MAIL=0`.

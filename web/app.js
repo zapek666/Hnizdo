@@ -1148,6 +1148,19 @@ function ghEvents(f) {
   if ($('#bTokDel')) $('#bTokDel').onclick = () => { HNIZDO_GH.setToken(''); toast('Klíč odebrán'); openSettings() };
   $('#bTestGh').onclick = async () => { try { await HNIZDO_GH.dispatch('test-email'); toast('Spuštěno – e-mail přijde za 1–3 minuty') } catch (e) { toast(e.message) } };
 }
+function dogBox(m, ago) {
+  const lnk = (u, t) => `<a href="https://reality.idnes.cz/s/${u}" target="_blank" rel="noopener" style="color:var(--pine);font-weight:600">${t}</a>`;
+  const st = !m ? 'Schránka se zatím nekontrolovala.' : !m.on ? 'Schránka není nastavená – vyplňte odchozí e-mail (SMTP) nebo IMAP_HOST, IMAP_USER, IMAP_PASS.'
+    : m.error ? `<span style="color:var(--coral)">${esc(m.error)}</span>`
+    : `<b style="color:var(--ink)">Zapnuto</b> – schránka zkontrolována ${ago(m.last)}. ${m.lastMail ? `Poslední e-mail zpracován ${ago(m.lastMail)}, celkem uloženo ${nf.format(m.total || 0)} inzerátů.` : 'Zatím nepřišel žádný e-mail z iDNES.'}`;
+  return `<div class="note">${st}${m?.unread ? ` <span style="color:var(--coral)">Z ${m.unread} zpráv se nepodařilo přečíst inzeráty.</span>` : ''}
+    <ol style="margin:6px 0 0;padding-left:18px;line-height:1.55">
+      <li>Otevřete výpis iDNES: ${lnk('prodej/domy/', 'domy a chaty')}, ${lnk('prodej/pozemky/', 'pozemky')}, a zužte hledání (kraj, cena).</li>
+      <li>Nahoře u výsledků zapněte hlídacího psa a zadejte e-mail schránky, ze které Hnízdo posílá reporty. Pro domy a pozemky je potřeba každý zvlášť.</li>
+      <li>Hnízdo schránku kontroluje při každém stahování, čte jen zprávy od idnes.cz a nic v ní nemění.</li>
+    </ol>
+    Poloha je u těchto inzerátů podle obce. Přesnou doplníte záložkou „Do Hnízda“ na detailu inzerátu.</div>`;
+}
 function bookmarklet() {
   const O = location.origin, U = new URL('import.html', location.href).href;
   return `javascript:(function(){var O='${O}',w=window.open('${U}','hnizdo','width=480,height=440');if(!w){alert('Povolte vyskakovací okna pro tuto stránku');return}var d={type:'hnizdo-import',url:location.href,html:document.documentElement.outerHTML},n=0,t=setInterval(function(){try{w.postMessage(d,O)}catch(e){}if(++n>60)clearInterval(t)},300);window.addEventListener('message',function(e){if(e.origin===O&&e.data==='hnizdo-ok')clearInterval(t)})})()`;
@@ -1169,6 +1182,8 @@ async function openSettings() {
   <div class="note">Vodstvo (řeky, potoky, rybníky): ${h.water?.running ? `stahuje se z ČÚZK – ${esc(h.water.msg || '')}…` : h.water?.available ? dataTxt(h.water, 'ČÚZK Data50') : 'zatím jen přibližně'}${h.water?.error && !h.water?.running ? ` <span style="color:var(--coral)">– ${esc(h.water.error.slice(0, 160))}</span>` : ''} <button class="btn" type="button" id="bVoda" style="height:32px;margin-left:6px"${h.water?.running ? ' disabled' : ''}>Stáhnout aktuální</button></div>
   <div class="note">Silnice I.–III. třídy: ${h.roads?.running ? `stahují se z ČÚZK – ${esc(h.roads.msg || '')}…` : h.roads?.available ? dataTxt(h.roads, 'ČÚZK Data50') : 'zatím nestaženo'}${h.roads?.error && !h.roads?.running ? ` <span style="color:var(--coral)">– ${esc(h.roads.error.slice(0, 160))}</span>` : ''} <button class="btn" type="button" id="bRoa" style="height:32px;margin-left:6px"${h.roads?.running ? ' disabled' : ''}>Stáhnout aktuální</button></div>
   <div class="note">Průmyslové a zemědělské areály, lomy, skládky: ${h.landuse?.running ? `stahují se z ČÚZK – ${esc(h.landuse.msg || '')}…` : h.landuse?.available ? dataTxt(h.landuse, 'ČÚZK ZABAGED') : 'zatím nestaženo'}${h.landuse?.error && !h.landuse?.running ? ` <span style="color:var(--coral)">– ${esc(h.landuse.error.slice(0, 160))}</span>` : ''} <button class="btn" type="button" id="bAre" style="height:32px;margin-left:6px"${h.landuse?.running ? ' disabled' : ''}>Stáhnout aktuální</button></div>
+  <h3 style="margin:8px 0 0">Hlídací pes iDNES Reality</h3>
+  ${dogBox(h.mail, ago)}
   <h3 style="margin:8px 0 0">Ruční import z iDNES Reality</h3>
   <div class="note">iDNES blokuje automatické stahování. Inzeráty, které si sami otevřete v prohlížeči, ale můžete do Hnízda poslat jedním klepnutím:
     <ol style="margin:6px 0 0;padding-left:18px;line-height:1.55">

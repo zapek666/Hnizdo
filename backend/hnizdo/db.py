@@ -20,6 +20,7 @@ CREATE INDEX IF NOT EXISTS ads_grp ON ads(grp);
 CREATE INDEX IF NOT EXISTS ads_q ON ads(active, offer, cat);
 CREATE TABLE IF NOT EXISTS price_hist(key TEXT, day TEXT, price INTEGER, PRIMARY KEY(key, day));
 CREATE TABLE IF NOT EXISTS searches(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS skipped(key TEXT PRIMARY KEY, day TEXT);
 CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT, started TEXT, finished TEXT, found INTEGER, new INTEGER, error TEXT);
 """
@@ -89,6 +90,17 @@ def reset_hist(key, price):
     with tx() as c:
         c.execute("DELETE FROM price_hist WHERE key=?", (key,))
         c.execute("INSERT INTO price_hist VALUES(?,?,?)", (key, now()[:10], price))
+
+
+def meta_get(k):
+    with tx() as c:
+        r = c.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
+    return json.loads(r[0]) if r else None
+
+
+def meta_set(k, v):
+    with tx() as c:
+        c.execute("INSERT OR REPLACE INTO meta(k, v) VALUES(?, ?)", (k, json.dumps(v, ensure_ascii=False)))
 
 
 def migrate():
