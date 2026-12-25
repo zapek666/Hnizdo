@@ -16,7 +16,7 @@ on:
     paths: ["config/**", "inbox/**", "web/**", "backend/**"]
 
 concurrency:
-  group: hnizdo-${{ (inputs.mode == 'test-email' || inputs.mode == 'test-idnes' || inputs.mode == 'stav') && 'test' || 'main' }}
+  group: hnizdo-${{ (inputs.mode == 'test-email' || inputs.mode == 'test-idnes' || inputs.mode == 'stav' || inputs.mode == 'databaze') && 'test' || 'main' }}
   cancel-in-progress: false
 
 permissions:
@@ -33,6 +33,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/stav.py https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+
+  databaze:              # zveřejní poslední uloženou databázi pro aplikaci na PC (nic nestahuje)
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'databaze'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: backend
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: backend/data/hnizdo.sqlite
+          key: hnizdo-db-${{ github.run_id }}
+          restore-keys: hnizdo-db-
+      - run: bash tools/databaze.sh
 
   test-idnes:            # jediný dotaz pod vlastním jménem programu: pouští nás iDNES?
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'test-idnes'
@@ -87,7 +109,7 @@ jobs:
               sys.exit(1)
 
   run:
-    if: github.event_name != 'workflow_dispatch' || (inputs.mode != 'test-email' && inputs.mode != 'test-idnes' && inputs.mode != 'stav')
+    if: github.event_name != 'workflow_dispatch' || (inputs.mode != 'test-email' && inputs.mode != 'test-idnes' && inputs.mode != 'stav' && inputs.mode != 'databaze')
     runs-on: ubuntu-latest
     timeout-minutes: 350
     environment:
@@ -162,6 +184,13 @@ jobs:
         with:
           path: backend/data/hnizdo.sqlite
           key: hnizdo-db-${{ github.run_id }}
+
+      - name: Databáze pro aplikaci na PC
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/databaze.sh
 
       - name: Smazat zpracované ruční importy
         run: |

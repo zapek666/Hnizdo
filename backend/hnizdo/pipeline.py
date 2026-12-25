@@ -194,7 +194,13 @@ def scrape_all():
     db.clean_skipped(7)       # přeskočené staré inzeráty po týdnu znovu ověřit (mohly být aktualizované)
     tot = 0
     try:
-        from . import mailin
+        from . import mailin, shared
+        if config.SHARED_DB:
+            STATUS["active"]["github"] = 0
+            try:
+                tot += shared.pull()
+            finally:
+                STATUS["active"].pop("github", None)
         tot += mailin.run()["new"]            # e-maily hlídacího psa iDNES
         names = [n for n in config.SOURCES if not _paused(n)]
         for n in set(config.SOURCES) - set(names):

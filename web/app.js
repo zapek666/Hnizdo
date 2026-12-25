@@ -1258,7 +1258,7 @@ function events() {
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', themeObs);
 }
 
-const actTxt = st => Object.entries(st?.active || {}).map(([k, n]) => `${T.src[k]?.[0] || k} ${nf.format(n)}`).join(', ');
+const actTxt = st => Object.entries(st?.active || {}).map(([k, n]) => k === 'github' ? 'hotová databáze z GitHubu' : `${T.src[k]?.[0] || k} ${nf.format(n)}`).join(', ');
 /* ---------- nastavení (jen při běhu se serverem) ---------- */
 const SMTP_PRE = { seznam: ['smtp.seznam.cz', 465, 'ssl'], gmail: ['smtp.gmail.com', 587, 'starttls'], outlook: ['smtp-mail.outlook.com', 587, 'starttls'] };
 function ghBox(site) {
