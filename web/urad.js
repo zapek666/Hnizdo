@@ -60,7 +60,7 @@ window.Urad = function (X) {
       const t = this._tk = {}, im = new Image(); im.crossOrigin = 'anonymous';
       im.onerror = () => { if (this._tk === t && this._map) { this._drop('_img'); if (++failN === 2) X.toast('Některá úřední mapa teď neodpovídá, zkuste to později') } };
       im.onload = () => {
-        if (this._tk !== t || !this._map) return; const q = Math.min(devicePixelRatio || 1, 2), c = document.createElement('canvas'), x = c.getContext('2d'), w = c.width = Math.round(s.x * q), h = c.height = Math.round(s.y * q), r = (k > 2.2 ? .8 : .45) * q;
+        if (this._tk !== t || !this._map) return; const q = Math.min(devicePixelRatio || 1, 2), c = document.createElement('canvas'), x = c.getContext('2d'), w = c.width = Math.round(s.x * q), h = c.height = Math.round(s.y * q), r = (k > 2.2 ? 1.1 : .55) * q;
         for (const [i, j] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [.7, .7], [-.7, .7], [.7, -.7], [-.7, -.7]]) x.drawImage(im, i * r, j * r, w, h);
         c.toBlob(o => { if (this._tk !== t || !this._map || !o) return; const n = URL.createObjectURL(o); this._show(n, b); setTimeout(() => URL.revokeObjectURL(n), 15000) });
       };
@@ -442,7 +442,7 @@ window.Urad = function (X) {
         const u = [], bl = [], ne = [], ne2 = k => Math.max(5, Math.round(k / 5) * 5);
         for (const k in NM) {
           if (!d[k].length) { ne.push(NM[k]); continue }
-          const m = Math.min(...d[k].map(p => dum.length ? Math.min(...dum.map(q => d.pos(p, q.r))) : p.d)); m <= 6 ? u.push(NM[k]) : bl.push(`${NM[k]} ${ne2(m)} m`);
+          const m = Math.min(...d[k].map(p => dum.length ? Math.min(...dum.map(q => d.pos(p, q.r))) : p.d)); m <= 7.5 ? u.push(NM[k]) : bl.push(`${NM[k]} ${ne2(m)} m`);
         }
         const V = (a, t) => a.length ? `${t} ${a.join(', ')}. ` : '', od = dum.length ? 'od domu' : 'od bodu na mapě';
         o.push(['info', u.length ? `Sítě u domu: ${u.join(', ')}` : `Sítě v dosahu: ${bl.map(x => x.replace(/ \d+ m$/, '')).join(', ')}`, `${V(bl, `Nejblíž ${od}:`)}${V(ne, 'Do 90 m není zakreslená síť:')}Jestli je dům opravdu připojený, ověřte u prodávajícího. Některé sítě v mapě chybí.`]);
