@@ -38,18 +38,33 @@ window.Urad = function (X) {
   /* ---------- vrstvy: obrázek celého výřezu ---------- */
   const P3 = ll => L.CRS.EPSG3857.project(ll);
   let failN = 0;
+  // šetření pamětí: na telefonu menší obrázky, velké se zpracují po jednom a plátna se hned uvolní
+  const MOB = Math.min(screen.width, screen.height) < 600, OKRAJ = MOB ? .12 : .3;
+  const platno = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c }, uvolni = c => { c.width = c.height = 0 };
+  const fronta1 = n => { const f = []; let b = 0; const jed = () => { while (b < n && f.length) { b++; const [fn, ok, no] = f.shift(); Promise.resolve().then(fn).then(ok, no).finally(() => { b--; jed() }) } }; return fn => new Promise((ok, no) => { f.push([fn, ok, no]); jed() }) };
+  const radaO = fronta1(1), radaP = fronta1(MOB ? 2 : 4);
+  // plátno umístěné v mapě jako obrázek (bez převodu na PNG)
+  const Platno = L.ImageOverlay.extend({
+    _initImage() { const c = this._image = this.cv; c.className = 'leaflet-image-layer leaflet-zoom-animated'; c.onselectstart = c.onmousemove = () => false },
+    onRemove(m) { L.ImageOverlay.prototype.onRemove.call(this, m); uvolni(this.cv) }
+  });
   const Dyn = L.Layer.extend({
     initialize(fn, o) { this.fn = fn; this.o = o },
-    onAdd(m) { m.on('moveend', this._later, this); this._go() },
-    onRemove(m) { m.off('moveend', this._later, this); clearTimeout(this._t); this._tk = null; this._drop('_img'); this._drop('_nxt') },
+    onAdd(m) { m.on('moveend', this._later, this); m.on('zoom', this._zoom, this); m.on('zoomanim', this._zoom, this); this._go() },
+    onRemove(m) { m.off('moveend', this._later, this); m.off('zoom', this._zoom, this); m.off('zoomanim', this._zoom, this); clearTimeout(this._t); this._tk = null; this._drop('_img'); this._drop('_nxt') },
     _drop(k) { if (this[k]) { this[k].remove(); this[k] = null } },
     _later() { clearTimeout(this._t); this._t = setTimeout(() => this._go(), 220) },
     refresh() { if (this._map) this._go() },
+    // starý obrázek se smí roztáhnout nejvýš dvaapůlkrát, větší by telefonu zabral všechnu paměť
+    _zoom(e) { const z = e.zoom ?? this._map.getZoom(); for (const k of ['_img', '_nxt']) if (this[k] && z - this[k].z > 1.3) this._drop(k) },
     _go() {
       const m = this._map; if (!m) return; this._drop('_nxt');
       if (m.getZoom() < this.o.min) { this._tk = null; return this._drop('_img') }
       const b = m.getBounds(), s = m.getSize(), sw = P3(b.getSouthWest()), ne = P3(b.getNorthEast()); if (!s.x || !s.y) return;
       const k = Math.min(Math.max(1, (typeof this.o.k === 'function' ? this.o.k(m.getZoom()) : this.o.k) || Math.min(devicePixelRatio || 1, 2)), (this.o.max || 2000) / Math.max(s.x, s.y));
+      if (this.o.strop) { const f = this.o.strop(k, s); if (f !== k) return this._kresli(f, b, s, sw, ne) } this._kresli(k, b, s, sw, ne);
+    },
+    _kresli(k, b, s, sw, ne) {
       const u = this.fn([sw.x, sw.y, ne.x, ne.y].map(v => v.toFixed(1)).join(','), Math.round(s.x * k), Math.round(s.y * k), k, b);
       if (!u) return this._drop('_img');
       if (this.o.thick) return this._thick(u, b, s, k);
@@ -57,17 +72,20 @@ window.Urad = function (X) {
     },
     // tenké čáry z podrobného obrázku: zmenší na obrazovku a zesílí, aby byly vidět i na satelitní mapě
     _thick(u, b, s, k) {
-      const t = this._tk = {}, im = new Image(); im.crossOrigin = 'anonymous';
-      im.onerror = () => { if (this._tk === t && this._map) { this._drop('_img'); if (++failN === 2) X.toast('Některá úřední mapa teď neodpovídá, zkuste to později') } };
-      im.onload = () => {
-        if (this._tk !== t || !this._map) return; const q = Math.min(devicePixelRatio || 1, 2), c = document.createElement('canvas'), x = c.getContext('2d'), w = c.width = Math.round(s.x * q), h = c.height = Math.round(s.y * q), r = (k > 2.2 ? 1.1 : .55) * q;
-        for (const [i, j] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [.7, .7], [-.7, .7], [.7, -.7], [-.7, -.7]]) x.drawImage(im, i * r, j * r, w, h);
-        c.toBlob(o => { if (this._tk !== t || !this._map || !o) return; const n = URL.createObjectURL(o); this._show(n, b); setTimeout(() => URL.revokeObjectURL(n), 15000) });
-      };
-      im.src = u;
+      const t = this._tk = {}, zz = this._map.getZoom(), ok = () => this._tk === t && this._map;
+      radaO(async () => {
+        if (!ok()) return; const im = new Image(); im.crossOrigin = 'anonymous'; im.src = u;
+        try { await im.decode() } catch (e) { if (ok()) { this._drop('_img'); if (++failN === 2) X.toast('Některá úřední mapa teď neodpovídá, zkuste to později') } return }
+        if (!ok()) return im.removeAttribute('src');
+        const q = Math.min(devicePixelRatio || 1, 2), w = Math.round(s.x * q), h = Math.round(s.y * q), r = (k > 2.2 ? 1.1 : .55) * q, a = platno(w, h), c = platno(w, h), x = c.getContext('2d');
+        a.getContext('2d').drawImage(im, 0, 0, w, h); im.removeAttribute('src');
+        for (const [i, j] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [.7, .7], [-.7, .7], [.7, -.7], [-.7, -.7]]) x.drawImage(a, i * r, j * r); uvolni(a);
+        if (!ok()) return uvolni(c); this._drop('_nxt'); this._drop('_img');
+        this._img = new Platno('', b, { pane: this.o.pane || 'urad', opacity: this.o.op || .6, interactive: false }); this._img.cv = c; this._img.z = zz; this._img.addTo(this._map);
+      });
     },
     _show(u, b, sw, ne) {
-      const m = this._map; this._drop('_nxt'); const i = this._nxt = L.imageOverlay(u, b, { pane: this.o.pane || 'urad', opacity: this.o.op || .6, interactive: false });
+      const m = this._map; this._drop('_nxt'); const i = this._nxt = L.imageOverlay(u, b, { pane: this.o.pane || 'urad', opacity: this.o.op || .6, interactive: false }); i.z = m.getZoom();
       i.on('load', () => { if (this._nxt === i && this.o.clip) i.getElement().style.clipPath = clipP(this.o.clip, sw, ne); if (this._nxt === i) { this._drop('_img'); this._img = i; this._nxt = null } });
       i.on('error', () => { if (this._nxt === i) { this._drop('_nxt'); this._drop('_img'); if (++failN === 2) X.toast('Některá úřední mapa teď neodpovídá, zkuste to později') } });
       i.addTo(m);
@@ -87,7 +105,9 @@ window.Urad = function (X) {
   const dtmU = (svc, l, bb, w, h, q) => `${DTM}${svc}?` + new URLSearchParams({ service: 'WMS', version: '1.3.0', request: 'GetMap', layers: l, styles: '', crs: 'EPSG:3857', bbox: bb, width: w, height: h, format: 'image/png', transparent: true, ...q });
   // nízké napětí a přípojky služba kreslí jen v měřítku podrobnějším než 1 : 800 (0,27 m na bod obrázku), proto se od přiblížení 17 žádá o jemnější obrázek
   const Dtm = (l, pr) => {
-    const mpp = z => 156543.034 / 2 ** z, o = { op: 1, pane: 'uradv', thick: 1, max: 4096, k: z => z >= 17 ? Math.max(1.5, mpp(z) / .265) : 2 };
+    const mpp = z => 156543.034 / 2 ** z, o = { op: 1, pane: 'uradv', thick: 1, max: 4096, k: z => z >= 17 ? Math.max(1.5, mpp(z) / .265) : 2,
+      // když by podrobný obrázek byl moc velký, vezme se hrubší, dráty nízkého napětí se pak ukážou po dalším přiblížení
+      strop: (k, s) => s.x * s.y * k * k > (MOB ? 3.6e6 : 9e6) ? Math.min(2, Math.sqrt((MOB ? 1.6e6 : 5e6) / (s.x * s.y))) : k };
     return [new Dyn((bb, w, h) => dtmU('dtm_ti_ver', l, bb, w, h), { ...o, min: 14.7 }), ...(pr ? [new Dyn((bb, w, h) => { const c = bb.split(','); return (c[2] - c[0]) / w > .28 ? null : dtmU('dtm_pripojky', pr, bb, w, h) }, { ...o, min: 17 })] : [])];
   };
 
@@ -132,7 +152,7 @@ window.Urad = function (X) {
       [...under, ...over].forEach(l => this.addLayer(l));
     }
   });
-  let _r; const rend = () => _r ||= L.canvas({ pane: 'uradv', padding: .35 });
+  let _r; const rend = () => _r ||= L.canvas({ pane: 'uradv', padding: OKRAJ });
 
   /* ---------- vedení doplněná ručně (data/doplneno.json): co úřední mapy nemají nebo mají nepřesně ---------- */
   let _dv; const doplneno = () => _dv ||= fetch('data/doplneno.json').then(r => r.ok ? r.json() : { v: [] }).then(d => d.v || []).catch(() => []);
@@ -170,11 +190,12 @@ window.Urad = function (X) {
      Služba nevrací souřadnice čar, jen obrázek a údaje o prvku v bodě. Proto se na obrázku najdou nakreslená místa,
      porovnají se s hranicemi parcel a u elektřiny se v nich zjistí napětí. */
   const SITE = { el: ['el_ved', 'el_ved_prip'], tel: ['el_kom'], voda: ['voda', 'vod_prip'], kan: ['kan', 'kan_prip'], plyn: ['plyn', 'plyn_prip'] }, R_SITE = 90;
-  async function pixely(svc, l, bb, W) {
+  const pixely = (...a) => radaP(() => _pixely(...a));
+  async function _pixely(svc, l, bb, W) {
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), 20000);
     try {
       const r = await fetch(dtmU(svc, l, bb.join(','), W, W), { signal: ac.signal }); if (!r.ok || !/png/.test(r.headers.get('content-type') || '')) throw new Error('DTM');
-      const im = await createImageBitmap(await r.blob()), cv = document.createElement('canvas'); cv.width = cv.height = W; const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); return x.getImageData(0, 0, W, W).data;
+      const im = await createImageBitmap(await r.blob()), cv = document.createElement('canvas'); cv.width = cv.height = W; const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); im.close(); const d = x.getImageData(0, 0, W, W).data; uvolni(cv); return d;
     } finally { clearTimeout(t) }
   }
   // zjednodušení obrázku: jeden bod na čtverec g × g pixelů, nejsytější pixel (šedé jsou jen obrysy provozního prostoru)
@@ -323,7 +344,7 @@ window.Urad = function (X) {
   const hl = (e, s) => { s = Math.max(s, 12); return e + 15.8 - 10 * lg(s) - .0142 * s ** .9 + Math.min(0, 2.5 / s * (34 + 600 / s) - 4.8) };
   const hd = (e, db) => { if (hl(e, 12) < db) return 0; let a = 12, b = 3000; for (let i = 0; i < 16; i++) { const m = (a + b) / 2; hl(e, m) > db ? a = m : b = m } return a };
   const HP = [[50, '#ffff72'], [55, '#ffc200'], [60, '#e50000'], [65, '#b50000'], [70, '#62146e'], [75, '#001f9c']];
-  let _rh; const rendH = () => _rh ||= L.canvas({ pane: 'uradh', padding: .2 });
+  let _rh; const rendH = () => _rh ||= L.canvas({ pane: 'uradh', padding: OKRAJ });
   const Hluk = L.LayerGroup.extend({
     onAdd(m) { L.LayerGroup.prototype.onAdd.call(this, m); m.on('moveend', this._later, this); this._go() },
     onRemove(m) { m.off('moveend', this._later, this); clearTimeout(this._t); this._k = (this._k || 0) + 1; this._bb = null; this.clearLayers(); L.LayerGroup.prototype.onRemove.call(this, m) },
@@ -340,10 +361,27 @@ window.Urad = function (X) {
       } catch (e) { if (k === this._k) { this._bb = null; if (!this._w) { this._w = 1; X.toast('Provoz silnic z ŘSD teď nejde načíst, hluk je jen z úřední mapy') } } }
     },
     _draw() {
-      this.clearLayers(); const m = this._map; if (!m || !this._l || m.getZoom() < 8) return; const z = m.getZoom(), mpp = 40075016.7 * Math.cos(m.getCenter().lat * Math.PI / 180) / 256 / 2 ** z, v = m.getBounds().pad(.2);
-      const f = this._l.filter(s => s.parts && s.parts.length && (z >= 12.5 || s.cls <= 2 || s.sv >= 3000)).flatMap(s => s.parts.filter(p => v.intersects(L.latLngBounds(p).pad(.1))).map(p => [s.e, p]));
+      this.clearLayers(); const m = this._map; if (!m || !this._l || m.getZoom() < 8) return;
+      const z = m.getZoom(), c = m.getCenter(), mpp = 40075016.7 * Math.cos(c.lat * Math.PI / 180) / 256 / 2 ** z, sz = m.getSize(), r = Math.hypot(sz.x, sz.y) * .72 * mpp, ky = 111200, kx = 111320 * Math.cos(c.lat * Math.PI / 180), rec = this._l;
+      // úseky silnic v metrech od středu mapy; dál než dosah nejslabšího pásma se nic nekreslí
+      const f = [];
+      for (const s of rec) {
+        if (!s.parts || !s.parts.length || !(z >= 12.5 || s.cls <= 2 || s.sv >= 3000)) continue; const R = s.R ||= HP.map(([db]) => hd(s.e, db)), lim = R[0] + r; if (!R[0]) continue;
+        for (const p of s.parts) {
+          let run = null, d = Infinity; const end = () => { if (run) f.push({ R, d, p: run }); run = null; d = Infinity };
+          for (let i = 1; i < p.length; i++) {
+            const ax = (p[i - 1][1] - c.lng) * kx, ay = (p[i - 1][0] - c.lat) * ky, dx = (p[i][1] - c.lng) * kx - ax, dy = (p[i][0] - c.lat) * ky - ay, n = dx * dx + dy * dy, t = n ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / n)) : 0, e = Math.hypot(ax + t * dx, ay + t * dy);
+            if (e > lim) { end(); continue } (run ||= [p[i - 1]]).push(p[i]); d = Math.min(d, e);
+          }
+          end();
+        }
+      }
+      // pásmo, které pokrývá celý výřez, stačí jako obdélník a slabší pásma pod ním odpadnou
+      let z0 = -1; HP.forEach((_, i) => { if (f.some(q => q.R[i] >= q.d + r)) z0 = i });
+      const o = { pane: 'uradh', renderer: rendH(), interactive: false };
+      if (z0 >= 0) this.addLayer(L.rectangle(m.getBounds().pad(.25), { ...o, stroke: false, fillColor: HP[z0][1], fillOpacity: 1 }));
       // od nejslabšího pásma po nejsilnější, takže se pásma sousedních silnic spojí
-      for (const [db, c] of HP) for (const [e, p] of f) { const w = 2 * hd(e, db) / mpp; if (w >= 1.5) this.addLayer(L.polyline(p, { pane: 'uradh', renderer: rendH(), color: c, weight: w, opacity: 1, lineCap: 'round', lineJoin: 'round', noClip: true, interactive: false })) }
+      for (let i = z0 + 1; i < HP.length; i++) for (const q of f) { const w = 2 * q.R[i] / mpp; if (w >= 1.5 && q.d < q.R[i] + r) this.addLayer(L.polyline(q.p, { ...o, color: HP[i][1], weight: w, opacity: 1, lineCap: 'round', lineJoin: 'round', noClip: true })) }
     }
   });
   // hluk v bodě: součet silnic v okolí, které úřední mapa nepokrývá (z každé jen nejhlasitější úsek), a nejbližší silnice

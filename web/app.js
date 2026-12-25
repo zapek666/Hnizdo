@@ -394,6 +394,7 @@ function syncTabs() {
 }
 
 /* ---------- mapa ---------- */
+const OKRAJ = Math.min(screen.width, screen.height) < 600 ? .12 : .3; // přesah pláten za okraj mapy, na telefonu menší kvůli paměti
 let map, lyr = {}, drawing = false, UR = null;
 const CZB = [[48.52, 12.05], [51.08, 18.9]];
 function baseLayers(m, mini) {
@@ -438,13 +439,16 @@ function baseLayers(m, mini) {
 function initMap() {
   map = L.map('map', { zoomControl: false, attributionControl: false, minZoom: innerWidth < 700 ? 5.75 : 6.5, maxZoom: 19, zoomSnap: .25, maxBounds: [[47.6, 10.8], [52, 20.2]], maxBoundsViscosity: .8, preferCanvas: true });
   map.fitBounds(CZB, { padding: [10, 10] });
+  // po novém načtení stránky se mapa vrátí tam, kde byla (do 2 hodin)
+  const po = store.get('poloha', null); if (po && Date.now() - po[3] < 72e5) map.setView([po[0], po[1]], po[2], { animate: false });
+  const uloz = () => { const c = map.getCenter(); store.set('poloha', [+c.lat.toFixed(5), +c.lng.toFixed(5), map.getZoom(), Date.now()]) }; map.on('moveend', () => { clearTimeout(uloz.t); uloz.t = setTimeout(uloz, 300) });
   lyr.base = baseLayers(map);
   lyr.polys = L.layerGroup().addTo(map);
   lyr.items = L.layerGroup().addTo(map);
   lyr.hl = L.layerGroup().addTo(map);
   map.createPane('top').style.zIndex = 450;
-  lyr.canvas = L.canvas({ padding: .3, pane: 'top' });
-  map.on('zoomend moveend', () => { if ($('#vpOnly').checked && !detId) apply(); else drawListings() });
+  lyr.canvas = L.canvas({ padding: OKRAJ, pane: 'top' });
+  let pt; map.on('moveend', () => { cancelAnimationFrame(pt); pt = requestAnimationFrame(() => { if ($('#vpOnly').checked && !detId) apply(); else drawListings() }) });
   map.on('click', () => { hidePeek(); $('#layers').classList.remove('open') }); map.on('dragstart', () => { if (PLACE) { PLACE = null; $('#q').value = '' } });
   $('#zIn').onclick = () => map.zoomIn(); $('#zOut').onclick = () => map.zoomOut(); $('#zCz').onclick = () => map.fitBounds(CZB);
   renderLegend();
@@ -552,7 +556,7 @@ function addTransportDist() {
 function dopLayers(m) {
   if (!DOP) return null;
   if (!m.getPane('dop')) { m.createPane('dop').style.zIndex = 405; m.getPane('dop').style.pointerEvents = 'none' }
-  const r = L.canvas({ pane: 'dop', padding: .3 }), g = {};
+  const r = L.canvas({ pane: 'dop', padding: OKRAJ }), g = {};
   const wi = () => { const z = m.getZoom(); return z < 9 ? 0 : z < 12 ? 1 : 2 };
   for (const k in DOPS) {
     const s = DOPS[k], lines = DOP[k].map(x => x.ll), grp = L.layerGroup();
@@ -611,7 +615,7 @@ async function loadSilnice() {
 function roaLayers(m) {
   if (!ROA || ROA.src === 'none') return null;
   if (!m.getPane('roa')) { m.createPane('roa').style.zIndex = 404; m.getPane('roa').style.pointerEvents = 'none' }
-  const r = L.canvas({ pane: 'roa', padding: .3 }), g = { r, det: L.layerGroup(), _m: m };
+  const r = L.canvas({ pane: 'roa', padding: OKRAJ }), g = { r, det: L.layerGroup(), _m: m };
   const mk = (lines, t) => [L.polyline(lines, { renderer: r, pane: 'roa', color: RS[t].k, weight: 2, interactive: false, lineCap: 'round' }), L.polyline(lines, { renderer: r, pane: 'roa', color: RS[t].c, weight: 1, interactive: false, lineCap: 'round' })];
   g.mk = mk;
   g.main = mk(ROA.lines.map(x => flat2ll(x.c)), 1);
@@ -710,7 +714,7 @@ async function loadArealy() {
 function areLayers(m) {
   if (!ARE || ARE.src === 'none') return null;
   if (!m.getPane('are')) { m.createPane('are').style.zIndex = 403; m.getPane('are').style.pointerEvents = 'none' }
-  const r = L.canvas({ pane: 'are', padding: .3 }), g = { r, main: {}, det: {} };
+  const r = L.canvas({ pane: 'are', padding: OKRAJ }), g = { r, main: {}, det: {} };
   const mk = (list, k) => L.polygon(list.map(x => flat2ll(x.c)), { renderer: r, pane: 'are', color: AGS[k].c, weight: 1.2, fillColor: AGS[k].f, fillOpacity: 1, interactive: false });
   for (const k in AGS) { g.main[k] = mk(ARE.areas.filter(x => x.g === k), k); g.det[k] = L.layerGroup() }
   g.mk = mk;
@@ -761,7 +765,7 @@ async function loadVoda() {
 function watLayers(m) {
   if (!WAT) return null;
   if (!m.getPane('voda')) { m.createPane('voda').style.zIndex = 402; m.getPane('voda').style.pointerEvents = 'none' }
-  const r = L.canvas({ pane: 'voda', padding: .3 }), g = { r };
+  const r = L.canvas({ pane: 'voda', padding: OKRAJ }), g = { r };
   const wp = l => L.polygon(l.map(x => flat2ll(x.c)), { renderer: r, pane: 'voda', color: WS.edge, weight: .7, fillColor: WS.fill, fillOpacity: .9, interactive: false });
   g.areas = wp(WAT.areas.filter(x => !(x.ha < 150))); g.areas2 = wp(WAT.areas.filter(x => x.ha < 150));
   // na mapě celé republiky jen velké řeky, ostatní toky po přiblížení
