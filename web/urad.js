@@ -196,38 +196,42 @@ window.Urad = function (X) {
   const opE = v => v.obec ? 0 : v.zem ? (v.kv > 110 ? 3 : 1) : !v.vn ? 0 : v.iz && v.kv <= 110 ? (v.kv > 35 ? 5 : 2) : opV(v.kv);
 
   /* ---------- ochranná pásma elektrických vedení v mapě ----------
-     Čáry z obrázku se projdou po souvislých kusech, na každých zhruba 45 m se služba zeptá na napětí a kolem čáry se vybarví pásmo.
-     Kde se sousední odpovědi liší, zeptá se ještě mezi nimi. */
-  const fronta = []; let bezi = 0; const radou = fn => new Promise((ok, no) => { const jed = () => { bezi++; fn().then(ok, no).finally(() => { bezi--; fronta.length && fronta.shift()() }) }; bezi < 6 ? jed() : fronta.push(jed) });
+     Čáry z obrázku se projdou po souvislých kusech, na každých 45 až 70 m se služba zeptá na napětí a kolem čáry se vybarví pásmo.
+     Kde se šířka pásma mezi sousedními odpověďmi mění, zeptá se ještě mezi nimi. */
+  const fronta = []; let bezi = 0; const radou = fn => new Promise((ok, no) => { const jed = () => { bezi++; fn().then(ok, no).finally(() => { bezi--; fronta.length && fronta.shift()() }) }; bezi < 10 ? jed() : fronta.push(jed) });
   async function pasma(bb, W, g, S, stop) {
     const c = bunky(await pixely('dtm_ti_ver', 'el_ved', bb, W), W, g), ix = new Map(c.map(p => [p.v * 1000 + p.u, p])), src = [];
     const sous = p => { const o = []; for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) { const q = (x || y) && ix.get((p.v + y) * 1000 + p.u + x); if (q) o.push(q) } return o };
     // vzdálenost po čáře od nejbližšího dotazu
     const sir = s => { let n = 0, f = [s]; s.t = 0; s.s = s; while (f.length) { const nx = []; for (const p of f) for (const q of sous(p)) if (p.t + 1 < (q.t ?? 1e9)) { q.t = p.t + 1; q.s = s; nx.push(q); n++ } f = nx } return n };
     const ptej = p => radou(() => stop() ? Promise.resolve([]) : prvky('dtm_ti_ver', 'el_ved', bb, W, p)).then(r => p.r = r.sort((a, b) => b.op - a.op)[0] || null, () => p.r = null);
-    for (const p of c) if ((p.t ?? 1e9) > S) { if (sir(p) > 2) src.push(p) }
+    for (const p of c) if ((p.t ?? 1e9) > S) { if (sir(p) > 4) src.push(p) }
     await Promise.all(src.map(ptej)); const op = p => p.s && p.s.r ? p.s.r.op : 0;
     for (let k = 0; k < 2 && !stop(); k++) {
-      const no = []; for (const p of c) if (p.t > 3 && sous(p).some(q => q.s !== p.s && op(q) !== op(p)) && !no.some(q => Math.abs(q.u - p.u) + Math.abs(q.v - p.v) < 8)) no.push(p);
+      const no = []; for (const p of c) if (p.t > 3 && sous(p).some(q => q.s !== p.s && Math.abs(op(q) - op(p)) > 1) && !no.some(q => Math.abs(q.u - p.u) + Math.abs(q.v - p.v) < 8)) no.push(p);
       await Promise.all(no.map(ptej)); no.forEach(sir);
     }
     return c.filter(p => op(p) > 0).map(p => ({ i: p.i, j: p.j, v: p.s.r }));
   }
   const vnT = new Set(), tkey = (la, lo) => { const p = P3(L.latLng(la, lo)); return Math.floor((p.x + 20037508.34) / 305.748) + ',' + Math.floor((20037508.34 - p.y) / 305.748) };
-  const _pt = new Map();
+  const _pt = new Map(), uroven = m => m ? Math.min(18, Math.max(17, Math.round(m.getZoom()))) : 0;
   const Pasma = L.GridLayer.extend({
     createTile(co, done) {
       const cv = document.createElement('canvas'), z = co.z, T = 40075016.68 / 2 ** z, M = 18, x0 = co.x * T - 20037508.34, y1 = 20037508.34 - co.y * T, sc = 1 / Math.cos(L.CRS.EPSG3857.unproject(L.point(x0, y1 - T / 2)).lat * Math.PI / 180), m = M * sc, bb = [x0 - m, y1 - T - m, x0 + m + T, y1 + m];
       const mpp = z >= 18 ? .262 : .31, W = Math.round((T + 2 * m) / mpp), px = (T + 2 * m) / W, k = [z, co.x, co.y].join('/'), g = Math.round(1.6 / px); cv.width = cv.height = 512;
-      if (!_pt.has(k)) _pt.set(k, pasma(bb, W, g, Math.round(45 * sc / px / g), () => !this._map).then(r => { if (!this._map) throw 0; return r }).catch(e => { _pt.delete(k); throw e }));
+      if (!_pt.has(k)) _pt.set(k, pasma(bb, W, g, Math.round((z >= 18 ? 70 : 45) * sc / px / g), () => uroven(this._map) !== z).then(r => { if (uroven(this._map) !== z) throw 0; return r }).catch(e => { _pt.delete(k); throw e }));
       _pt.get(k).then(r => {
         const x = cv.getContext('2d'), q = 512 / T;
         for (const kab of [1, 0]) { x.fillStyle = kab ? '#e00000' : '#d98200'; for (const p of r) if (!p.v.vvn && (p.v.zem ? 1 : 0) === kab) { x.beginPath(); x.arc((bb[0] + (p.i + .5) * px - x0) * q, (y1 - bb[3] + (p.j + .5) * px) * q, Math.max(p.v.op, 1) * sc * q, 0, 7); x.fill() } }
         if (r.some(p => !p.v.vvn && !p.v.zem)) { vnT.add(z === 17 ? co.x + ',' + co.y : (co.x >> z - 17) + ',' + (co.y >> z - 17)); this.o.zmena() }
         done(null, cv);
-      }, () => done(null, cv));
+      }, () => { this._ne = 1; done(null, cv) });
       return cv;
-    }
+    },
+    // dílky, které se kvůli rychlému přiblížení nedopočítaly, se načtou znovu
+    onAdd(m) { L.GridLayer.prototype.onAdd.call(this, m); m.on('zoomend', this._znovu, this) },
+    onRemove(m) { m.off('zoomend', this._znovu, this); L.GridLayer.prototype.onRemove.call(this, m) },
+    _znovu() { if (this._ne) { this._ne = 0; this.redraw() } }
   });
   const _dt = {}; const sitDtm = (la, lo) => _dt[la + ',' + lo] ||= (async () => {
     const par = await parcels(la, lo).catch(() => []), c = P3(L.latLng(la, lo)), sc = 1 / Math.cos(la * Math.PI / 180), h = R_SITE * sc, W = 1080, bb = [c.x - h, c.y - h, c.x + h, c.y + h], px = 2 * h / W;
