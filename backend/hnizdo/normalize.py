@@ -125,7 +125,7 @@ def infer_from_text(ad, text):
         if re.search(pat, t):
             feats.add(k)
     ad["feat"] = sorted(feats)
-    if not ad.get("util") and ad.get("cat") in ("dum", "chata", "pozemek"):
+    if ad.get("cat") in ("dum", "chata", "pozemek"):
         u = {}
         if re.search(r"obecni vodovod|verejny vodovod|vodovod", t): u["voda"] = "vodovod"
         elif re.search(r"\bstudn", t): u["voda"] = "studna"
@@ -134,6 +134,7 @@ def infer_from_text(ad, text):
         elif re.search(r"\bcov\b|cistirn", t): u["odpad"] = "cov"
         if re.search(r"\bplyn", t): u["plyn"] = True
         if re.search(r"elektr", t): u["elektro"] = True
+        u.update(ad.get("util") or {})            # údaje z parametrů mají přednost před textem
         if u: ad["util"] = u
     return ad
 
@@ -208,7 +209,7 @@ def label_params(ad, pairs):
                 ad["land"] = to_int(v)             # zahrada je jen část pozemku – celkovou výměru nepřepisovat
         elif "pozemk" in n or "parcel" in n or n == "vymera":
             ad["land"] = to_int(v) or ad.get("land")
-        elif n.startswith("stav objektu") or n == "stav":
+        elif n.startswith(("stav objektu", "stav budovy")) or n == "stav":
             ad["cond"] = pick(v, COND) or ad.get("cond")
         elif n.startswith("stavba") or n.startswith("konstrukce") or n.startswith("druh stavby") or n.startswith("typ stavby"):
             ad["constr"] = pick(v, CONSTR) or ad.get("constr")
@@ -219,9 +220,9 @@ def label_params(ad, pairs):
         elif n.startswith("dispozice") or n.startswith("pocet pokoju"):
             m = re.search(r"\d\s*\+\s*(kk|\d)", nv)
             ad["rooms"] = m.group(0).replace(" ", "") if m else ad.get("rooms")
-        elif n.startswith("topeni") or n.startswith("vytapeni"):
+        elif n.startswith(("topeni", "vytapeni", "zdroj vytapeni")):
             ad["heating"] = pick(v, HEAT) or ad.get("heating")
-        elif n.startswith("energetick"):
+        elif n.startswith(("energetick", "penb")):
             m = re.search(r"\b([a-g])\b", nv)
             ad["energy"] = m.group(1).upper() if m else ad.get("energy")
         elif n.startswith("voda"):

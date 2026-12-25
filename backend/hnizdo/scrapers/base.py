@@ -94,7 +94,11 @@ class Scraper:
 
 
 def soup(html):
-    return BeautifulSoup(html, "html.parser")
+    # iDNES vkládá do čísel neviditelné znaky („4\u200d 790\u200d 000“) – bez jejich odstranění by se cena nepřečetla
+    s = BeautifulSoup(re.sub("[\u200b-\u200d\u2060\ufeff]", "", html), "html.parser")
+    for d in s.find_all("del"):          # přeškrtnutá původní cena
+        d.decompose()
+    return s
 
 
 LAT_ATTR = re.compile(r'data-(?:gps-)?lat(?:itude)?="(4[89]\.\d{3,}|5[01]\.\d{3,})"')
