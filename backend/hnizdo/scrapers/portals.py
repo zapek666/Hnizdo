@@ -5,7 +5,7 @@ import datetime as dt, json, random, re
 from urllib.parse import urljoin
 from .base import Scraper, generic_detail, soup
 from .. import config
-from ..normalize import parse_date
+from ..normalize import parse_date, find_town, km
 
 PORTALS = {
     "idnes": {
@@ -161,6 +161,16 @@ class Portal(Scraper):
             ad["locality"] = loc.group(1)
         elif ad.get("title"):
             ad["locality"] = ad["title"].split(",")[-1]
+        if self.name == "ereality" and not ad.get("lat"):
+            # poloha je jen ve výřezu mapky OpenStreetMap: bbox=západ,jih,východ,sever → střed je bod inzerátu
+            m = re.search(r"bbox=([\d.]+)(?:%2C|,)([\d.]+)(?:%2C|,)([\d.]+)(?:%2C|,)([\d.]+)", html, re.I)
+            if m:
+                w, s_, e, n = map(float, m.groups())
+                lat, lon = (s_ + n) / 2, (w + e) / 2
+                town = find_town(ad.get("locality") or "")
+                # bod přesně ve středu obce = server polohu nezná → nechat jako přibližnou
+                if 0 < e - w < .02 and not (town and km(lat, lon, town["lat"], town["lon"]) < .25):
+                    ad["lat"], ad["lon"] = lat, lon
         if self.name == "ereality" and not ad.get("listed"):
             # „Historie ceny 02.09.2026 5.95 mil. 30.10.2026 5.6 mil.“ → první datum = kdy se inzerát objevil
             t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))

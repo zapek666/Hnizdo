@@ -91,6 +91,15 @@ def reset_hist(key, price):
         c.execute("INSERT INTO price_hist VALUES(?,?,?)", (key, now()[:10], price))
 
 
+def migrate():
+    """Jednorázové opravy uložených dat po aktualizaci programu."""
+    with tx() as c:
+        if c.execute("PRAGMA user_version").fetchone()[0] < 1:
+            # eReality: dřív se nečetla poloha z mapky → detail načíst při příštím výskytu znovu
+            c.execute("UPDATE ads SET detail_done=0 WHERE source='ereality' AND data LIKE '%\"approx\"%'")
+            c.execute("PRAGMA user_version=1")
+
+
 def ok_runs(source):
     """Běhy, které server prošly celý bez chyby (ruční importy z prohlížeče se nepočítají – mají jen pár inzerátů)."""
     with tx() as c:

@@ -190,6 +190,7 @@ def scrape_all():
     if STATUS["running"]:
         log.info("Stahování už běží – přeskakuji"); return 0
     STATUS.update(running=True, started=db.now(), finished=None, active={})
+    db.migrate()
     db.clean_skipped(7)       # přeskočené staré inzeráty po týdnu znovu ověřit (mohly být aktualizované)
     tot = 0
     try:
