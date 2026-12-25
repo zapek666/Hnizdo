@@ -394,7 +394,7 @@ function syncTabs() {
 }
 
 /* ---------- mapa ---------- */
-let map, lyr = {}, drawing = false;
+let map, lyr = {}, drawing = false, UR = null;
 const CZB = [[48.52, 12.05], [51.08, 18.9]];
 function baseLayers(m, mini) {
   const st = () => ({ land: resolveColor('--map-land'), line: resolveColor('--line'), muted: resolveColor('--muted'), ink: resolveColor('--ink') });
@@ -448,10 +448,16 @@ function initMap() {
   map.on('click', () => { hidePeek(); $('#layers').classList.remove('open') }); map.on('dragstart', () => { if (PLACE) { PLACE = null; $('#q').value = '' } });
   $('#zIn').onclick = () => map.zoomIn(); $('#zOut').onclick = () => map.zoomOut(); $('#zCz').onclick = () => map.fitBounds(CZB);
   renderLegend();
-  setupDraw(); renderPolys(); loadDoprava().then(loadSilnice).then(loadVoda).then(loadArealy).then(() => { setBase(baseMode, true); pollData() });
+  try {
+    UR = window.Urad && Urad({ map, esc, nf, ic, store, norm, toast, plur, TOWNS: () => TOWNS, sat: () => baseMode === 'sat', panel: renderLayerCtl, toMap: (la, lo, z) => {
+      closeAll(); if (!docked()) { closeDetail(); setTimeout(() => { setView('map'); go() }, 80) } else go();
+      function go() { const over = detId && $('#main').dataset.view === 'map' && docked() ? $('#listPane').offsetWidth : 0; map.setView([la, lo], z, { animate: false }); if (over) map.panBy([-over / 2, 0], { animate: false }); markProbe(la, lo) }
+    } });
+  } catch (e) { console.error(e) }
+  setupProbe(); setupDraw(); renderPolys(); loadDoprava().then(loadSilnice).then(loadVoda).then(loadArealy).then(() => { setBase(baseMode, true); pollData() });
   $('#layers').addEventListener('click', e => { const b = e.target.closest('[data-base]'); if (b) setBase(b.dataset.base) });
   $('#bLayers').onclick = () => { const o = $('#layers').classList.toggle('open'); $('#bLayers').setAttribute('aria-expanded', o); hidePeek() };
-  $('#layers').addEventListener('change', e => { const k = e.target.dataset.dop; if (!k) return; dopOn[k] = e.target.checked; store.set('dop', dopOn); lyr.dop && lyr.dop.restyle(); lyr.wat && lyr.wat.restyle(); lyr.are && lyr.are.restyle(); lyr.roa && lyr.roa.restyle() });
+  $('#layers').addEventListener('change', e => { if (e.target.dataset.ur) { UR.set(e.target.dataset.ur, e.target.checked); return renderLayerCtl() } const k = e.target.dataset.dop; if (!k) return; dopOn[k] = e.target.checked; store.set('dop', dopOn); lyr.dop && lyr.dop.restyle(); lyr.wat && lyr.wat.restyle(); lyr.are && lyr.are.restyle(); lyr.roa && lyr.roa.restyle() });
   new ResizeObserver(() => map.invalidateSize()).observe($('#map'));
 }
 function renderLegend() {
@@ -589,7 +595,8 @@ function renderLayerCtl() {
   if (WAT) h += '<h5>Voda</h5>' + lr('tok', dopOn.tok, `background:${WS.line}`, 'Řeky a potoky') + lr('plocha', dopOn.plocha, `background:${WS.fill};box-shadow:0 0 0 1px ${WS.edge}`, 'Rybníky a jezera', 1);
   if (ARE && ARE.src !== 'none') h += '<h5>Rušivé stavby</h5>' + Object.entries(AGS).map(([k, s]) => lr('ar' + k, dopOn['ar' + k], `background:${s.f};box-shadow:0 0 0 1.5px ${s.c}`, s.n, 1)).join('') + '<span class="lnote">Areály, potoky a menší silnice se ukážou po přiblížení.</span>';
   if (DOP.src === 'ne' || DOP.railSrc === 'ne' || WAT?.src === 'ne' || ARE?.src === 'none') h += '<span class="lnote">Náhled má jen přibližnou mapu. Přesná data ČÚZK jsou ve spuštěné aplikaci.</span>';
-  $('#layers').innerHTML = h;
+  if (UR) h += '<h4 class="uh">Úřední mapy</h4>' + UR.panel();
+  const top = $('#layers').scrollTop; $('#layers').innerHTML = h; $('#layers').scrollTop = top;
 }
 
 /* ---------- silnice I.–III. třídy ---------- */
@@ -660,7 +667,7 @@ function setBase(mode, initial) {
     lyr.sat && lyr.sat.remove();
     lyr.base.restyle(); lyr.base.cr.setStyle({ fillOpacity: 1 }); lyr.base.kraje.setStyle({ opacity: .6 }); lyr.base.okresy.setStyle({ opacity: .35 });
   }
-  document.documentElement.classList.toggle('sat', mode === 'sat');
+  document.documentElement.classList.toggle('sat', mode === 'sat'); UR && UR.refresh();
   if (!initial) { renderLayerCtl(); renderLegend() }
 }
 
@@ -834,6 +841,18 @@ function distTo(it, k) {
 const fmtKm = d => d == null ? 'více než 25 km' : d < 1 ? Math.round(d * 1000 / 10) * 10 + ' m' : d.toLocaleString('cs-CZ', { maximumFractionDigits: d < 10 ? 1 : 0 }) + ' km';
 
 /* ---------- kreslení oblasti ---------- */
+/* „Prověřit místo“: klepnutí kamkoli do mapy ukáže, co o něm vědí úřední mapy */
+let probing = false, probeMk = null;
+function markProbe(la, lo) { probeMk && probeMk.remove(); probeMk = L.circleMarker([la, lo], { pane: 'markerPane', radius: 9, color: '#fff', weight: 3, fillColor: '#16232e', fillOpacity: 1, interactive: false }).addTo(map) }
+function setupProbe() {
+  const h = $('#hint'), txt = h.textContent;
+  const mode = on => { probing = on; $('#bProbe').classList.toggle('on', on); $('#bProbe').setAttribute('aria-pressed', on); h.textContent = on ? 'Klepněte na místo, které chcete prověřit' : txt; h.classList.toggle('on', on); map.getContainer().style.cursor = on ? 'crosshair' : ''; if (on) { hidePeek(); $('#layers').classList.remove('open') } };
+  setupProbe.mode = mode;
+  if (!UR) { $('#bProbe').hidden = true; return }
+  $('#bProbe').onclick = () => { if (drawing) setupDraw.setMode(false); if (probeMk) { probeMk.remove(); probeMk = null } mode(!probing) };
+  map.on('click', e => { if (!probing) return; mode(false); const { lat, lng } = e.latlng; markProbe(lat, lng); $('#listBox').className = 'mbox'; $('#listBox').innerHTML = `${mhead('Prověrka místa')}<div class="mbody"><div id="urBox"></div></div>`; openModal('#mList'); UR.mount($('#urBox'), lat, lng) });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && probing) mode(false) });
+}
 function setupDraw() {
   const el = map.getContainer(); let pts = null, line = null;
   const setMode = on => {
@@ -843,7 +862,7 @@ function setupDraw() {
     if (on) { map.dragging.disable(); map.doubleClickZoom.disable(); map.boxZoom.disable() } else { map.dragging.enable(); map.doubleClickZoom.enable(); map.boxZoom.enable() }
   };
   setupDraw.setMode = setMode;
-  $('#bDraw').onclick = () => setMode(!drawing);
+  $('#bDraw').onclick = () => { if (probing) setupProbe.mode(false); setMode(!drawing) };
   el.addEventListener('pointerdown', e => {
     if (!drawing || e.button > 0) return;
     e.preventDefault(); e.stopPropagation(); el.setPointerCapture(e.pointerId);
@@ -1089,7 +1108,8 @@ function showDetail(id, from) {
     <h2>${bz(it.cat)}<span>${upTitle(it)}</span></h2><div class="sub">${locTxt(it)}</div>
     ${kf.length ? `<div class="kf">${kf.slice(0, 4).map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>` : ''}
     ${cta ? `<div class="cta">${cta}</div>` : ''}</div>
-  ${it.approx ? '<section class="sec"><div class="note"><b>Přesnou polohu inzerát neuvádí.</b> Bod na mapě je ve středu obce, proto nejde posoudit klid ani okolí. Zeptejte se na ni inzerenta.</div></section>' : quietSec}
+  ${it.approx ? '<section class="sec"><div class="note"><b>Přesnou polohu inzerát neuvádí.</b> Bod na mapě je ve středu obce, proto nejde posoudit klid, okolí ani úřední omezení. Zeptejte se inzerenta na parcelní číslo a místo pak prověřte v mapě.</div></section>' : quietSec}
+  ${UR && !it.approx ? '<section class="sec"><h3>Prověrka místa</h3><div id="urDet"></div></section>' : ''}
   ${docked() ? '' : '<section class="sec"><h3>Na mapě</h3><div id="mini"></div></section>'}
   ${desc ? `<section class="sec"><h3>Popis</h3><div class="desc${desc.length > 520 ? ' cut' : ''}">${esc(desc)}</div>${desc.length > 520 ? '<button class="lk" data-more>Celý popis</button>' : ''}</section>` : ''}
   <section class="sec"><h3>Okolí</h3><table class="kv">${okoli}</table></section>
@@ -1100,6 +1120,7 @@ function showDetail(id, from) {
     <button class="btn" data-hide="${esc(it.id)}">${ic('hide')}${hidden.has(it.id) ? 'Znovu zobrazovat' : 'Skrýt inzerát'}</button></div></div>
   <div class="dcta"><button class="ib${favs.has(it.id) ? ' on' : ''}" data-fav="${esc(it.id)}" aria-label="Oblíbené">${ic('heart')}</button>${cta || `<a class="btn pri" href="https://mapy.cz/zakladni?x=${it.lon}&y=${it.lat}&z=17&source=coor&id=${it.lon}%2C${it.lat}" target="_blank" rel="noopener">Otevřít na Mapy.cz</a>`}</div>`;
   $('#detail').classList.add('open'); if (first) $('#detail').focus({ preventScroll: true });
+  if ($('#urDet')) { $('#urDet').innerHTML = '<p class="usum busy">Prověřuji úřední mapy</p>'; setTimeout(() => { if (detId === id && $('#urDet')) UR.mount($('#urDet'), it.lat, it.lon) }, 600) }
   if (WAT && !it.approx) waterNear(it).then(w => {
     const f = x => !x || x.d > 3.4 ? 'více než 3 km' + (WAT.src === 'ne' ? ' (přibližně)' : '') : (x.d < .02 ? 'přímo u pozemku' : fmtKm(x.d)) + (x.n ? ', ' + esc(x.n) : '');
     const r1 = $('#wRow1 td:last-child'), r2 = $('#wRow2 td:last-child');
