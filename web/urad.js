@@ -53,11 +53,14 @@ window.Urad = function (X) {
       const u = this.fn([sw.x, sw.y, ne.x, ne.y].map(v => v.toFixed(1)).join(','), Math.round(s.x * k), Math.round(s.y * k), k, b);
       if (!u) return this._drop('_img');
       const i = this._nxt = L.imageOverlay(u, b, { pane: this.o.pane || 'urad', opacity: this.o.op || .6, interactive: false });
-      i.on('load', () => { if (this._nxt === i) { this._drop('_img'); this._img = i; this._nxt = null } });
+      i.on('load', () => { if (this._nxt === i && this.o.clip) i.getElement().style.clipPath = clipP(this.o.clip, sw, ne); if (this._nxt === i) { this._drop('_img'); this._img = i; this._nxt = null } });
       i.on('error', () => { if (this._nxt === i) { this._drop('_nxt'); this._drop('_img'); if (++failN === 2) X.toast('Některá úřední mapa teď neodpovídá, zkuste to později') } });
       i.addTo(m);
     }
   });
+  // oříznutí obrázku podle hranice obce (procenta z rozměru obrázku, takže platí i při zoomování)
+  const clipP = (ring, sw, ne) => 'polygon(' + ring.map(c => { const p = P3(L.latLng(c[1], c[0])); return `${((p.x - sw.x) / (ne.x - sw.x) * 100).toFixed(2)}% ${((ne.y - p.y) / (ne.y - sw.y) * 100).toFixed(2)}%` }).join(',') + ')';
+  const _ob = {}; const obRing = t => _ob[t[1] + ',' + t[2]] ||= at(RUI + '/12', t[1], t[2], 0, { returnGeometry: true, outFields: 'kod', geometryPrecision: 5, maxAllowableOffset: .0001 }).then(f => f[0] ? f[0].geometry.rings.sort((a, b) => b.length - a.length)[0] : null).catch(() => null);
   const exp = (svc, q) => (bb, w, h, k) => `${svc}/export?` + new URLSearchParams({ f: 'image', format: 'png32', transparent: true, bboxSR: 3857, imageSR: 3857, size: w + ',' + h, dpi: Math.round(96 * k), bbox: bb, ...q });
   const expI = svc => (bb, w, h) => `${svc}/exportImage?` + new URLSearchParams({ f: 'image', format: 'png32', bboxSR: 3857, imageSR: 3857, size: w + ',' + h, bbox: bb });
   const fill = (c, style = 'esriSFSSolid', oc) => ({ type: 'simple', symbol: { type: 'esriSFS', style, color: c, outline: oc ? { type: 'esriSLS', style: 'esriSLSSolid', color: oc, width: 1.2 } : null } });
@@ -130,12 +133,12 @@ window.Urad = function (X) {
       if (z >= 12.5) {
         const N = v.getNorth() + .045, S = v.getSouth() - .045, E = v.getEast() + .07, W = v.getWest() - .07;
         const t = TOWNS().filter(t => t[5] === JCKR && t[1] < N && t[1] > S && t[2] < E && t[2] > W).sort((a, b) => (a[1] - c.lat) ** 2 + ((a[2] - c.lng) * .65) ** 2 - (b[1] - c.lat) ** 2 - ((b[2] - c.lng) * .65) ** 2).slice(0, z < 14 ? 14 : 7);
-        if (t.length) { let ix; try { ix = await jckIdx() } catch (e) { return X.toast('Územní plány Jihočeského kraje teď neodpovídají') } if (this._map !== m) return; t.forEach(o => (ix[K(o[0])] || []).forEach(n => want[n] = 1)) }
+        if (t.length) { let ix; try { ix = await jckIdx() } catch (e) { return X.toast('Územní plány Jihočeského kraje teď neodpovídají') } if (this._map !== m) return; t.forEach(o => (ix[K(o[0])] || []).forEach(n => want[n] = o)) }
       }
       for (const n in this._obce) if (!want[n]) { this._obce[n] && this.removeLayer(this._obce[n]); delete this._obce[n] }
       for (const n in want) if (!(n in this._obce)) {
         this._obce[n] = null;
-        jckLayer(n).then(id => { if (id == null || !this._map || !(n in this._obce) || this._obce[n]) return; this.addLayer(this._obce[n] = new Dyn(exp(`${JCK}DMVS_upd/${n}/MapServer`, { layers: 'show:' + id }), { min: 12.5, op: .72, k: 1 })) });
+        Promise.all([jckLayer(n), obRing(want[n])]).then(([id, clip]) => { if (id == null || !this._map || !(n in this._obce) || this._obce[n]) return; this.addLayer(this._obce[n] = new Dyn(exp(`${JCK}DMVS_upd/${n}/MapServer`, { layers: 'show:' + id }), { min: 12.5, op: .72, k: 1, clip })) });
       }
     }
   });
