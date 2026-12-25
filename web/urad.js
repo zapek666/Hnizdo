@@ -107,6 +107,75 @@ window.Urad = function (X) {
   });
   let _r; const rend = () => _r ||= L.canvas({ pane: 'uradv', padding: .35 });
 
+  /* ---------- vedení doplněná ručně (data/doplneno.json): co úřední mapy nemají nebo mají nepřesně ---------- */
+  let _dv; const doplneno = () => _dv ||= fetch('data/doplneno.json').then(r => r.ok ? r.json() : { v: [] }).then(d => d.v || []).catch(() => []);
+  const Dopl = L.LayerGroup.extend({
+    onAdd(m) { L.LayerGroup.prototype.onAdd.call(this, m); m.on('zoomend', this._go, this); this._go() },
+    onRemove(m) { m.off('zoomend', this._go, this); this.clearLayers(); L.LayerGroup.prototype.onRemove.call(this, m) },
+    async _go() {
+      const d = await doplneno(), m = this._map; this.clearLayers(); if (!m || m.getZoom() < 14) return;
+      const mpp = 40075016.7 * Math.cos(m.getCenter().lat * Math.PI / 180) / 256 / 2 ** m.getZoom(), o = { pane: 'uradv', renderer: rend(), interactive: false };
+      for (const v of d) {
+        const c = v.t === 'nn' ? '#3f6f8f' : '#a8660a';
+        if (v.t !== 'nn') this.addLayer(L.polyline(v.ll, { ...o, color: c, weight: 14 / mpp, opacity: .22, lineCap: 'butt' }));
+        this.addLayer(L.polyline(v.ll, { ...o, color: c, weight: 2, dashArray: '6 4' })); (v.s || []).forEach(i => this.addLayer(L.circleMarker(v.ll[i], { ...o, radius: 4.5, color: '#fff', weight: 1.4, fillColor: c, fillOpacity: 1 })));
+      }
+    }
+  });
+  // parcela v bodě a parcely, které s ní přímo sousedí (dům a zahrada bývají zvlášť)
+  const inPoly = (la, lo, rings) => { let c = false; for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > la) !== (r[j][1] > la) && lo < (r[j][0] - r[i][0]) * (la - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c };
+  async function parcels(la, lo) {
+    const f = await at(RUI + '/5', la, lo, 60, { returnGeometry: true, geometryPrecision: 7, outFields: 'cisloparcely,druhcislovanikod,druhpozemkukod,vymeraparcely' }), own = f.find(x => inPoly(la, lo, x.geometry.rings)); if (!own) return [];
+    const pts = own.geometry.rings.flat();
+    return f.filter(x => x === own || [2, 3, 4, 5, 6, 7, 13].includes(x.attributes.druhpozemkukod) && x.attributes.vymeraparcely < 30000 && pts.some(p => lineD(p[1], p[0], x.geometry.rings) < .3)).map(x => ({ own: x === own, a: x.attributes, r: x.geometry.rings }));
+  }
+  // vztah čáry k parcele: 0 = vede přes ni, jinak vzdálenost v metrech
+  function overlap(paths, rings, la, lo) {
+    const kx = 111320 * Math.cos(la * Math.PI / 180), ky = 111200; let best = Infinity;
+    for (const c of paths) for (let i = 1; i < c.length; i++) {
+      const n = Math.max(1, Math.ceil(Math.hypot((c[i][0] - c[i - 1][0]) * kx, (c[i][1] - c[i - 1][1]) * ky)));
+      for (let k = 0; k <= n; k++) { const x = c[i - 1][0] + (c[i][0] - c[i - 1][0]) * k / n, y = c[i - 1][1] + (c[i][1] - c[i - 1][1]) * k / n; if (Math.hypot((x - lo) * kx, (y - la) * ky) > 400) continue; if (inPoly(y, x, rings)) return 0; best = Math.min(best, lineD(y, x, rings)) }
+    }
+    return best;
+  }
+
+  /* ---------- hluk ze silnic, které úřední mapa nemá: dopočet z provozu (tools/provoz.py) ---------- */
+  let _pv; const provoz = () => _pv ||= fetch('data/provoz.json').then(r => { if (!r.ok) throw 0; return r.json() }).then(d => d.s.map(r => {
+    const ll = []; let a = 90, b = 180, c = -90, e = -180;
+    for (let i = 5; i < r.length; i += 2) { ll.push([r[i], r[i + 1]]); a = Math.min(a, r[i]); c = Math.max(c, r[i]); b = Math.min(b, r[i + 1]); e = Math.max(e, r[i + 1]) }
+    return { ref: r[0], cls: r[1], sv: r[2], e: r[3], st: r[4], ll, bb: [a, b, c, e] };
+  })).catch(e => { _pv = null; throw e });
+  const hl = (e, s) => { s = Math.max(s, 12); return e + 15.8 - 10 * Math.log10(s) - .0142 * s ** .9 + Math.min(0, 2.5 / s * (34 + 600 / s) - 4.8) };
+  const hd = (e, db) => { if (hl(e, 12) < db) return 0; let a = 12, b = 3000; for (let i = 0; i < 16; i++) { const m = (a + b) / 2; hl(e, m) > db ? a = m : b = m } return a };
+  const HP = [[50, '#ffff72'], [55, '#ffc200'], [60, '#e50000'], [65, '#b50000'], [70, '#62146e'], [75, '#001f9c']];
+  let _rh; const rendH = () => _rh ||= L.canvas({ pane: 'uradh', padding: .2 });
+  const Hluk = L.LayerGroup.extend({
+    onAdd(m) { L.LayerGroup.prototype.onAdd.call(this, m); m.on('moveend', this._later, this); this._go() },
+    onRemove(m) { m.off('moveend', this._later, this); clearTimeout(this._t); this.clearLayers(); L.LayerGroup.prototype.onRemove.call(this, m) },
+    _later() { clearTimeout(this._t); this._t = setTimeout(() => this._go(), 120) },
+    async _go() {
+      let d; try { d = await provoz() } catch (e) { return } const m = this._map; if (!m) return;
+      const z = m.getZoom(), v = m.getBounds().pad(.15), mpp = 40075016.7 * Math.cos(m.getCenter().lat * Math.PI / 180) / 256 / 2 ** z; this.clearLayers(); if (z < 8) return;
+      const S = v.getSouth() - .02, N = v.getNorth() + .02, W = v.getWest() - .03, E = v.getEast() + .03;
+      const f = d.filter(r => r.st && r.bb[2] > S && r.bb[0] < N && r.bb[3] > W && r.bb[1] < E && (z >= 12 || r.cls <= 2 || z >= 10 && r.sv >= 3000));
+      // od nejslabšího pásma po nejsilnější, takže se pásma sousedních silnic spojí
+      for (const [db, c] of HP) for (const r of f) { const w = 2 * hd(r.e, db) / mpp; if (w >= 1.5) this.addLayer(L.polyline(r.ll, { pane: 'uradh', renderer: rendH(), color: c, weight: w, opacity: 1, lineCap: 'round', lineJoin: 'round', noClip: true, smoothFactor: 1, interactive: false })) }
+    }
+  });
+  // hluk v bodě ze všech silnic v okolí, které úřední mapa nepokrývá, a nejbližší silnice se sčítaným provozem
+  const hlukAt = async (la, lo) => {
+    const d = await provoz(); let sum = 0, top = null, near = null;
+    for (const r of d) {
+      if (la < r.bb[0] - .018 || la > r.bb[2] + .018 || lo < r.bb[1] - .028 || lo > r.bb[3] + .028) continue;
+      const s = lineD(la, lo, [r.ll.map(c => [c[1], c[0]])]); if (s < 150 && (!near || s < near.s)) near = { r, s };
+      if (r.st && s < 1500) { const x = hl(r.e, s); if (!top || x > top.x) top = { r, s, x }; }
+    }
+    // jedna silnice je v datech na kusy, proto se sčítá jen nejsilnější kus každé silnice
+    const by = {}; for (const r of d) if (r.st && !(la < r.bb[0] - .018 || la > r.bb[2] + .018 || lo < r.bb[1] - .028 || lo > r.bb[3] + .028)) { const s = lineD(la, lo, [r.ll.map(c => [c[1], c[0]])]); if (s < 1500) by[r.ref] = Math.max(by[r.ref] || 0, hl(r.e, s)) }
+    for (const k in by) sum += 10 ** (by[k] / 10);
+    return { db: sum ? 10 * Math.log10(sum) : 0, top, near };
+  };
+
   /* ---------- územní plány (kraje, které výkresy zveřejňují jako mapovou službu) ---------- */
   const K = s => X.norm(s).replace(/[-–.]/g, ' ').replace(/\bnad\s+|\bn\s+/g, 'n').replace(/\bpod\s+|\bp\s+/g, 'p').replace(/\b(u|v|ve|na)\s+/g, (m, a) => a[0]).replace(/[^a-z0-9]/g, '');
   const ALIAS = { UP_Dobra_Voda_uCB: 'Dobrá Voda u Českých Budějovic', UP_HadrRosicka: 'Hadravova Rosička', UP_Hlavatce_Sob: 'Hlavatce', UP_Hluboka: 'Hluboká nad Vltavou', UP_JarosovNadNezarkou: 'Jarošov nad Nežárkou', UP_KostelecNadVltavou: 'Kostelec nad Vltavou', UP_Rozmberk: 'Rožmberk nad Vltavou', UP_StareMesto: 'Staré Město pod Landštejnem', UP_StrazNadNezarkou: 'Stráž nad Nežárkou', UP_Suchdol: 'Suchdol nad Lužnicí', UP_Sv_Jan_nMalsi: 'Svatý Jan nad Malší', UP_TSviny: 'Trhové Sviny' };
@@ -157,8 +226,8 @@ window.Urad = function (X) {
       ['opvz', 'Ochrana zdrojů pitné vody', 9, 'Omezuje stavby, jímky, vrty i hnojení.', () => new Dyn(exp(VUV, own([[2, fill([0, 128, 128, 90], 'esriSFSSolid', [0, 110, 110, 255])], [3, fill([0, 160, 150, 90], 'esriSFSSolid', [0, 110, 110, 255])]])), { min: 9, op: .8 }), 'rgba(0,150,140,.4)'],
     ]],
     ['Sítě a ochranná pásma', [
-      ['el', 'Elektrické vedení a stožáry', 10, sw('#8a1c9c', '400 kV') + sw('#c2185b', '220 kV') + sw('#e0432b', '110 kV') + sw('#a8660a', 'vysoké napětí do 35 kV (po přiblížení)') + 'Světlý pruh je ochranné pásmo, tečky jsou stožáry.',
-        () => new Vec({ min: 10, parts: z => [{ id: 88, f: 'napeti', where: z < 12.5 ? 'napeti IS NOT NULL' : '', sty: V_ELEC }, ...(z >= 14.5 ? [{ id: 87, f: 'OBJECTID', pt: 1, c: '#7a4a08' }] : [])] })],
+      ['el', 'Elektrické vedení a stožáry', 10, sw('#8a1c9c', '400 kV') + sw('#c2185b', '220 kV') + sw('#e0432b', '110 kV') + sw('#a8660a', 'vysoké napětí do 35 kV (po přiblížení)') + sw('#3f6f8f', 'nízké napětí nebo telefon, jen ručně doplněná') + 'Světlý pruh je ochranné pásmo, tečky jsou stožáry a sloupy.',
+        () => L.layerGroup([new Vec({ min: 10, parts: z => [{ id: 88, f: 'napeti', where: z < 12.5 ? 'napeti IS NOT NULL' : '', sty: V_ELEC }, ...(z >= 14.5 ? [{ id: 87, f: 'OBJECTID', pt: 1, c: '#7a4a08' }] : [])] }), new Dopl()])],
       ['potr', 'Plynovody a ropovody', 11, sw('#d08700', 'plyn') + sw('#4b3621', 'ropa a ostatní') + 'Jen dálková potrubí. Kolem nich platí i širší bezpečnostní pásmo.',
         () => new Vec({ min: 11, parts: () => [{ id: 89, f: 'druhmed_k', where: "druhmed_k IN ('PL','RO','ET','OS')", sty: a => ({ c: a.druhmed_k === 'PL' ? '#d08700' : '#4b3621', w: 2.4, d: '9 4' }) }] })],
       ['opd', 'Ochranná pásma silnic a tratí', 12.5, 'Dálnice 100 m, silnice I. třídy 50 m, II. a III. třídy 15 m, železnice 60 m. U silnic platí mimo zástavbu.',
@@ -175,11 +244,12 @@ window.Urad = function (X) {
       ['ses', 'Sesuvy půdy', 10, '', () => new Dyn(exp(GEO + 'Geohazardy/svahove_nestability/MapServer', own([[1, fill([225, 90, 30, 150], 'esriSFSSolid', [180, 60, 10, 255])]])), { min: 10, op: .8 }), '#e15a1e'],
       ['rad', 'Radon v podloží', 9.5, sw('#ffbebe', 'vysoký') + sw('#ffd37f', 'střední') + sw('#ffffbe', 'nízký'), () => new Dyn(exp(GEO + 'Geohazardy/radon50/MapServer', { layers: 'show:1' }), { min: 9.5, op: .6 })],
       ['loz', 'Ložiska surovin a těžba', 9, sw('#d79e9e', 'dobývací prostor') + sw('#beffe8', 'chráněné ložisko'), () => new Dyn(exp(RUI, { layers: 'show:22,24' }), { min: 9, op: .8 })],
-      ['hluk', 'Hluk ze silnic a železnic', 9, sw('#ffff72', '50 dB') + sw('#ffc200', '55 dB') + sw('#e50000', '60 dB') + sw('#b50000', '65 dB') + sw('#62146e', '70 dB a víc') + 'Jen kolem nejvytíženějších silnic a tratí.', () => L.layerGroup([new Dyn(expI(SHM + 'Silnice_Ldvn/ImageServer'), { min: 9, op: .6, k: 1 }), new Dyn(expI(SHM + 'Zeleznice_Ldvn/ImageServer'), { min: 9, op: .6, k: 1 })])],
+      ['hluk', 'Hluk ze silnic a železnic', 8, HP.map(([d, c]) => sw(c, d + (d === 75 ? ' dB a víc' : ' dB'))).join('') + 'Úřední hluková mapa 2022 včetně velkých měst. Silnice, které v ní nejsou (nové úseky dálnic a méně vytížené silnice), jsou dopočtené z provozu v roce 2025, bez vlivu terénu, domů a protihlukových stěn.',
+        () => L.layerGroup([...['Silnice', 'Zeleznice', 'Aglomerace_Silnice', 'Aglomerace_Zeleznice'].map(n => new Dyn(expI(SHM + n + '_Ldvn/ImageServer'), { min: 8, op: .6, k: 1 })), new Hluk()])],
     ]]
   ];
   const ALL = DEF.flatMap(g => g[1]), on = store.get('urad', {}), live = {}, opened = {};
-  for (const [n, z, e] of [['urad', 401], ['uradk', 406], ['uradv', 407]]) { map.createPane(n).style.zIndex = z; map.getPane(n).style.pointerEvents = 'none' }
+  for (const [n, z, e] of [['urad', 401], ['uradh', 401], ['uradk', 406], ['uradv', 407]]) { map.createPane(n).style.zIndex = z; map.getPane(n).style.pointerEvents = 'none' } map.getPane('uradh').style.opacity = .6;
   function set(k, v) {
     const d = ALL.find(x => x[0] === k); if (!d) return; v ? on[k] = 1 : delete on[k]; store.set('urad', on);
     if (v && !live[k]) (live[k] = d[4]()).addTo(map); else if (!v && live[k]) { live[k].remove(); delete live[k] }
@@ -218,12 +288,20 @@ window.Urad = function (X) {
         if (c.length) o.push(['info', 'Chráněná oblast přirozené akumulace vod', esc(A(c)[0].NAZ_CHO || '')]); return o;
       },
       'elektrické vedení': async () => {
-        const f = await q(ZAB + '/88', 300, { returnGeometry: true, outFields: 'napeti', geometryPrecision: 6 }), best = {};
-        for (const x of f) { const v = volt(x.attributes.napeti), d = lineD(la, lo, x.geometry.paths); if (!(v in best) || d < best[v]) best[v] = d }
-        return Object.entries(best).sort((a, b) => b[0] - a[0]).filter(([v, d]) => +v > 35 || d < 100).map(([v, d]) => {
-          v = +v; const w = opV(v), t = v ? `Vedení ${v} kV` : 'Elektrické vedení, obvykle do 35 kV';
-          return [d <= w + 3 ? 'bad' : v > 35 && d < 100 ? 'warn' : d < 30 ? 'warn' : 'info', `${t}, ${mt(d)}`, d <= w + 3 ? `Místo leží v ochranném pásmu ${w} m od krajního vodiče. Bez souhlasu správce sítě se tu nesmí stavět ani sázet vysoké stromy.` : `Ochranné pásmo je ${w} m od krajního vodiče${v > 35 ? '' : ', u vedení z doby před rokem 1995 až 10 m'}.`];
-        });
+        const [f, dop, par] = await Promise.all([q(ZAB + '/88', 300, { returnGeometry: true, outFields: 'napeti', geometryPrecision: 6 }), doplneno(), parcels(la, lo).catch(() => [])]), best = {}, o = [];
+        const sup = dop.map(v => ({ v, p: [v.ll.map(c => [c[1], c[0]])] })).filter(x => lineD(la, lo, x.p) < 300);
+        const L1 = [...f.map(x => ({ v: volt(x.attributes.napeti), p: x.geometry.paths })), ...sup.filter(x => x.v.t !== 'nn').map(x => ({ v: 0, p: x.p, n: x.v.n }))];
+        for (const x of L1) { const d = lineD(la, lo, x.p); if (!(x.v in best) || d < best[x.v]) best[x.v] = d }
+        const pn = p => `${p.own ? 'tuto parcelu' : 'vedlejší parcelu'} ${p.a.druhcislovanikod === 1 ? 'st. ' : ''}${esc(p.a.cisloparcely)}`, pd = p => p.own ? '' : `Parcela má ${nf.format(p.a.vymeraparcely)} m² (${DRUH[p.a.druhpozemkukod] || ''}). Ověřte, jestli patří k nemovitosti. `, hit = new Set();
+        for (const p of par) {
+          let m = null; for (const x of L1) { const w = opV(x.v), d = overlap(x.p, p.r, la, lo); if (d <= w && (!m || d < m.d)) m = { d, w, x } }
+          if (m) { hit.add(m.x.v); o.push([m.d ? 'warn' : 'bad', `${m.x.v ? `Vedení ${m.x.v} kV` : 'Vysoké napětí'} ${m.d ? 'zasahuje ochranným pásmem na' : 'vede přes'} ${pn(p)}`, `${pd(p)}Do ${m.w} m od krajního vodiče se bez souhlasu správce sítě nesmí stavět a stromy tam mohou mít nejvýš 3 m.${m.w === 7 ? ' U vedení z doby před rokem 1995 je pásmo 10 m.' : ''}`]) }
+          for (const x of sup) if (x.v.t === 'nn' && overlap(x.p, p.r, la, lo) === 0) o.push(['warn', `Sloupy a dráty vedou přes ${pn(p)}`, `${esc(x.v.n)}. ${pd(p)}Úřední mapy taková vedení neukazují. Vlastníka a podmínky zjistíte u správců sítí.`]);
+        }
+        return [...o, ...Object.entries(best).sort((a, b) => b[0] - a[0]).filter(([v, d]) => +v > 35 || d < 100).map(([v, d]) => {
+          v = +v; const w = opV(v), t = v ? `Vedení ${v} kV` : 'Vysoké napětí, obvykle 22 kV', at = hit.has(v) ? ' od bodu inzerátu' : '';
+          return [d <= w + 3 ? 'bad' : v > 35 && d < 100 ? 'warn' : d < 30 && !at ? 'warn' : 'info', `${t}, ${mt(d)}${at}`, d <= w + 3 ? `Místo leží v ochranném pásmu ${w} m od krajního vodiče. Bez souhlasu správce sítě se tu nesmí stavět ani sázet vysoké stromy.` : `Ochranné pásmo je ${w} m od krajního vodiče${v > 35 ? '' : ', u vedení z doby před rokem 1995 až 10 m'}. Poloha v mapě může být o několik metrů jinde.`];
+        })];
       },
       'dálkové plynovody a ropovody': async () => {
         const f = await q(ZAB + '/89', 300, { returnGeometry: true, outFields: 'druhmed_k,druhmed_p', geometryPrecision: 6, where: "druhmed_k IN ('PL','RO','ET','OS')" }); if (!f.length) return [];
@@ -260,8 +338,12 @@ window.Urad = function (X) {
       'ložiska a těžba': async () => { const [d, c] = await Promise.all([q(RUI + '/22', 0, { outFields: 'nazev,nerost' }), q(RUI + '/24', 0, { outFields: 'nazev,nerost' })]); const f = d.length ? d : c; if (!f.length) return []; const a = A(f)[0]; return [['warn', `${d.length ? 'Dobývací prostor' : 'Chráněné ložiskové území'} ${esc(a.nazev || '')}`, `${esc(a.nerost || '')}. Stavbu může omezit ochrana ložiska.`]] },
       'hluk': async () => {
         const g = s => get(SHM + s + '/ImageServer/identify', { geometry: JSON.stringify({ x: lo, y: la, spatialReference: { wkid: 4326 } }), geometryType: 'esriGeometryPoint', returnGeometry: false, returnCatalogItems: false }).then(d => parseInt(d.value) || 0);
-        const [s, z] = await Promise.all([g('Silnice_Ldvn'), g('Zeleznice_Ldvn')]), o = [];
-        for (const [v, n] of [[s, 'silnice'], [z, 'železnice']]) if (v) o.push([v >= 5 ? 'bad' : v >= 2 ? 'warn' : 'info', `Hluk ze ${n} ${HL[v] || 'nad 75'} dB`, 'Celodenní průměr podle hlukové mapy 2022. Mezní hodnota pro dopravu je 70 dB, rušivý bývá hluk už od 55 dB.']); return o;
+        const [s, sm, z, zm, p] = await Promise.all([g('Silnice_Ldvn'), g('Aglomerace_Silnice_Ldvn'), g('Zeleznice_Ldvn'), g('Aglomerace_Zeleznice_Ldvn'), hlukAt(la, lo).catch(() => null)]), o = [], S = Math.max(s, sm), lim = 'Celodenní průměr venku. Mezní hodnota pro dopravu je 70 dB, rušivý bývá hluk už od 55 dB.';
+        const n = p && p.near, tr = r => `${esc(r.ref)} (${nf.format(Math.round(r.sv / 100) * 100)} vozidel denně)`;
+        if (S && !(p && p.db > 47.5 + 5 * Math.min(S, 6) + 2.5)) o.push([S >= 5 ? 'bad' : S >= 2 ? 'warn' : 'info', `Hluk ze silnice ${HL[S] || 'nad 75'} dB`, lim + ' Úřední hluková mapa 2022.']);
+        else if (p && p.db >= 50) o.push([p.db >= 70 ? 'bad' : p.db >= 55 ? 'warn' : 'info', `Hluk ze silnice asi ${Math.round(p.db)} dB`, `Dopočet z provozu silnice ${tr(p.top.r)}, vzdálené ${mt(p.top.s)}. Nepočítá s terénem, domy ani protihlukovými stěnami, ve skutečnosti bývá tišeji. ${lim}`]);
+        else if (n && n.r.sv >= 1000) o.push(['info', `Silnice ${tr(n.r)}, ${mt(n.s)}`, 'Hluk v místě vychází pod 50 dB.']);
+        const Z = Math.max(z, zm); if (Z) o.push([Z >= 5 ? 'bad' : Z >= 2 ? 'warn' : 'info', `Hluk ze železnice ${HL[Z] || 'nad 75'} dB`, lim + ' Úřední hluková mapa 2022.']); return o;
       },
       'letiště a hřbitov': async () => { const [l, h] = await Promise.all([q(ZAB + '/125', 1500, { outFields: '*' }), q(ZAB + '/116', 100, { returnCountOnly: true })]), o = []; if (l.length) o.push(['info', 'Letiště do 1,5 km', esc(A(l)[0].nazev || A(l)[0].jmeno || 'Výšku staveb může omezovat ochranné pásmo.')]); if (h) o.push(['info', 'Hřbitov do 100 m', 'Kolem hřbitova může platit ochranné pásmo.']); return o },
     };
@@ -290,7 +372,7 @@ window.Urad = function (X) {
       ${!busy && st.err.length ? `<p class="h2n">Neodpověděly mapy: ${st.err.join(', ')}. Zkuste to za chvíli znovu.</p>` : ''}
       ${p ? `<table class="kv"><tr><td>Parcela v tomto bodě</td><td>${p.druhcislovanikod === 1 ? 'st. ' : ''}${esc(p.cisloparcely)}, k. ú. ${esc(ku?.nazev || '')}</td></tr><tr><td>Výměra parcely</td><td>${nf.format(p.vymeraparcely || 0)} m²</td></tr><tr><td>Druh pozemku</td><td>${DRUH[p.druhpozemkukod] || 'neuveden'}</td></tr>${bp ? `<tr><td>Bonita půdy</td><td><a href="https://bpej.vumop.cz/${esc(bp.nazev)}" target="_blank" rel="noopener">BPEJ ${esc(bp.nazev)}</a></td></tr>` : ''}</table>` : st.base && !p ? '<p class="h2n">V tomto bodě katastr nemá digitální parcelu.</p>' : ''}
       <div class="ulinks">${p ? lnk(`https://nahlizenidokn.cuzk.gov.cz/ZobrazObjekt.aspx?typ=parcela&id=${p.id}`, 'Vlastník a břemena v katastru') : ''}${ob ? lnk(ngup(ob), 'Územní plán obce ' + esc(ob.nazev)) : ''}<button class="btn" type="button" data-umap="${st.la},${st.lo}">Parcely${t && upKraj(t[5]) ? ' a územní plán' : ''} v mapě</button></div>
-      <p class="h2n">Platí pro bod na mapě, ne pro celý pozemek, a nenahrazuje vyjádření úřadů. Mapy neukazují podzemní přípojky, věcná břemena, zástavy ani právo na příjezd. Ty ověřte na listu vlastnictví a u správců sítí.</p>`;
+      <p class="h2n">Platí pro bod na mapě, ne pro celý pozemek, a nenahrazuje vyjádření úřadů. Mapy neukazují sloupy nízkého napětí a telefonu, podzemní přípojky, věcná břemena, zástavy ani právo na příjezd. Ty ověřte na listu vlastnictví a u správců sítí.</p>`;
   }
   function mount(el, la, lo) { const st = run(la, lo), f = s => { if (!el.isConnected) return s.cb.delete(f); el.innerHTML = html(s) }; el.innerHTML = html(st); if (st.left) st.cb.add(f) }
   document.addEventListener('click', e => {
