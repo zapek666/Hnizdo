@@ -20,15 +20,16 @@ V = {1: (125, 85), 2: (85, 75), 3: (70, 65), 4: (70, 65)}          # rychlost os
 K = {1: -3.3, 2: -2.2, 3: -1.3, 4: -1.3}                           # srovnání s úřední mapou
 
 
-def post(url, data):
-    for i in range(6):
+def post(url, data, tries=6):
+    err = ""
+    for i in range(tries):
         try:
             r = C.post(url, data={"f": "json", **data}); r.raise_for_status(); d = r.json()
             if "error" in d: raise RuntimeError(str(d["error"])[:200])
             return d
         except Exception as e:
-            print("opakuji:", type(e).__name__, str(e)[:120]); time.sleep(6 * (i + 1))
-    sys.exit("Služba neodpovídá: " + url)
+            err = f"{type(e).__name__} {str(e)[:200]}"; print("opakuji:", err, flush=True); time.sleep(4 * (i + 1))
+    raise RuntimeError(url + " " + err)
 
 
 def emission(sv, tv, cls):
@@ -54,20 +55,26 @@ def dense(path, step=.3):
 
 
 def covered(pts):
-    hit = [False] * len(pts); B = 900
-    def one(job):
-        svc, i = job
-        d = post(SHM.format(svc), {"geometryType": "esriGeometryMultipoint", "returnFirstValueOnly": "true",
-                                   "geometry": json.dumps({"points": [[round(x, 5), round(y, 5)] for x, y in pts[i:i + B]], "spatialReference": {"wkid": 4326}})})
+    hit = [False] * len(pts)
+    def one(job, depth=0):
+        svc, idx = job
+        try:
+            d = post(SHM.format(svc), {"geometryType": "esriGeometryMultipoint", "returnFirstValueOnly": "true",
+                                       "geometry": json.dumps({"points": [[round(pts[k][0], 5), round(pts[k][1], 5)] for k in idx], "spatialReference": {"wkid": 4326}})}, 3)
+        except RuntimeError as e:
+            if depth > 3: print("::warning::vynecháno", len(idx), "bodů:", str(e)[:200]); return
+            h = len(idx) // 2; one((svc, idx[:h]), depth + 1); one((svc, idx[h:]), depth + 1); return
         for s in d.get("samples", []):
             try:
-                if float(s["value"]) > 0: hit[i + s["locationId"]] = True
+                if float(s["value"]) > 0: hit[idx[s["locationId"]]] = True
             except (ValueError, TypeError): pass
-    jobs = [(svc, i) for svc in ("Silnice_Ldvn", "Aglomerace_Silnice_Ldvn") for i in range(0, len(pts), B)]
-    print("bodů", len(pts), "dotazů", len(jobs), flush=True)
-    with ThreadPoolExecutor(3) as ex:
-        for n, _ in enumerate(ex.map(one, jobs)):
-            if n % 20 == 0: print(n, time.strftime("%H:%M:%S"), flush=True)
+    for svc in ("Silnice_Ldvn", "Aglomerace_Silnice_Ldvn"):
+        todo = [k for k in range(len(pts)) if not hit[k]]
+        jobs = [(svc, todo[i:i + 400]) for i in range(0, len(todo), 400)]
+        print(svc, "bodů", len(todo), "dotazů", len(jobs), flush=True)
+        with ThreadPoolExecutor(3) as ex:
+            for n, _ in enumerate(ex.map(one, jobs)):
+                if n % 25 == 0: print(n, time.strftime("%H:%M:%S"), flush=True)
     return hit
 
 
@@ -131,4 +138,8 @@ def main():
     print(f"::notice::Úseků {len(out)}, {kb} kB, bez sčítání {est}; km podle třídy/stavu: " + ", ".join(f"{c}/{s}: {v:.0f}" for (c, s), v in sorted(L.items())))
 
 
-main()
+try:
+    main()
+except Exception as e:
+    import traceback
+    print("::error::" + repr(e)[:300] + " | " + traceback.format_exc()[-400:].replace("\n", " / ")); sys.exit(1)
