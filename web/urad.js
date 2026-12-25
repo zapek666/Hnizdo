@@ -621,7 +621,8 @@ window.Urad = function (X) {
     PE.classList.remove('busy'); if (!f[0]) return X.toast('Tady katastr nemá digitální parcelu'); const a = f[0].attributes; if (sel.some(s => s.a.id === a.id)) return;
     const s = { a, la, lo, r: f[0].geometry.rings }; s.g = L.polygon(s.r.map(q => q.map(c => [c[1], c[0]])), styl(s)).addTo(map); sel.push(s); act = s; if (!mode) { mode = true; PB.classList.add('on'); PB.setAttribute('aria-pressed', true) }
     parcDraw();
-    if (my === rada) { const b = PE.getBoundingClientRect(), m = map.getContainer().getBoundingClientRect(), y = map.latLngToContainerPoint([la, lo]).y; if (b.width > m.width * .8 && y > b.top - m.top - 30) map.panBy([0, y - (b.top - m.top) / 2]) }
+    // panel nesmí zakrýt právě vybrané místo
+    if (my === rada) { const b = PE.getBoundingClientRect(), m = map.getContainer().getBoundingClientRect(), p = map.latLngToContainerPoint([la, lo]), T = b.top - m.top, l = b.left - m.left; if (p.y > T - 40 && p.x > l - 40) map.panBy(b.width > m.width * .8 ? [0, p.y - T / 2] : [p.x - l / 2, 0]) }
     kuN[a.katastralniuzemi] ||= at(RUI + '/7', la, lo, 0, { outFields: 'nazev' }).then(x => A(x)[0]?.nazev || '', () => { delete kuN[a.katastralniuzemi]; return '' });
     const [ku, d, ho, ra] = await Promise.all([kuN[a.katastralniuzemi], a.druhpozemkukod === 13 ? at(RUI + '/3', la, lo, 0, { outFields: 'cisladomovni,pocetpodlazi,zastavenaplocha' }).then(x => A(x)[0], () => null) : null, hornina(la, lo), radon(la, lo)]);
     Object.assign(s, { ku, d, ho, ra }); parcDraw();
