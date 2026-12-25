@@ -56,7 +56,7 @@ let favs = new Set(store.get('favs', []));
 let hidden = new Set(store.get('hidden', []));
 let saved = store.get('saved', []);
 let sortBy = store.get('sort', 'new');
-let ITEMS = [], RES = [], META = {}, GEO = {}, TOWNS = [], BIG = [];
+let ITEMS = [], RES = [], META = {}, GEO = {}, TOWNS = [], BIG = [], PLACES = [];
 let PLACE = null, view = store.get('view', 'split'), detId = null, vpB = null;
 let HEALTH = null, backend = false, dayShift = 0, page = 1, hlId = null;
 const PER = 40, TODAY = new Date(); TODAY.setHours(0, 0, 0, 0);
@@ -245,6 +245,13 @@ async function load() {
   GEO = { cr, kraje, okresy };
   TOWNS = obce.obce.map(t => [t[0], t[1], t[2], t[3], obce.okresy[t[4]], obce.kraje[t[5]], norm(t[0])]);
   BIG = TOWNS.filter(t => t[3] >= 5000);
+  PLACES = TOWNS;
+  // vesnice a osady (části obcí) – načtou se na pozadí a doplní do mapy i hledání; t[7] = obec, ke které patří
+  getJSON('data/sidla.json').then(d => {
+    const v = d.sidla.map(x => { const o = TOWNS[x[4]]; return [x[0], x[1], x[2], x[3], o[4], o[5], norm(x[0]), o[0]] });
+    PLACES = [...TOWNS, ...v].sort((a, b) => b[3] * (b[7] ? 1 : 4) - a[3] * (a[7] ? 1 : 4));
+    lyr.base?.upd();
+  }).catch(() => { });
   setView(); initMap(); buildDrawer(); syncUI();
   await loadListings();
   openFromHash();
@@ -401,24 +408,30 @@ function baseLayers(m, mini) {
   const upd = () => {
     const z = m.getZoom(), b = m.getBounds().pad(.1);
     if (z >= 9) g.okresy.addTo(m); else g.okresy.remove();
-    const thr = mini ? 0 : z < 7.75 ? 38000 : z < 8.5 ? 15000 : z < 9.25 ? 5000 : z < 10 ? 2000 : z < 10.75 ? 800 : z < 11.5 ? 300 : 0;
+    const thr = mini ? 0 : z < 7.75 ? 38000 : z < 8.5 ? 15000 : z < 9.25 ? 5000 : z < 9.75 ? 2000 : z < 10.25 ? 700 : z < 10.75 ? 250 : 0;
+    const thrV = z < 11 ? Infinity : z < 11.5 ? 150 : z < 12 ? 40 : 0;          // vesnice a osady, které jsou částí obce
+    const sz = m.getSize(), max = sz.x < 700 ? 140 : 320, S = b.getSouth(), N = b.getNorth(), W = b.getWest(), E = b.getEast();
     g.towns.clearLayers();
-    const occ = [], out = [];
-    for (const t of TOWNS) {
-      const p = t[3] || 300; if (p < thr) break;
-      if (!b.contains([t[1], t[2]])) continue;
+    const occ = [], out = [], free = q => !occ.some(o => !(q[2] < o[0] || q[0] > o[2] || q[3] < o[1] || q[1] > o[3]));
+    for (const t of PLACES) {
+      if (t[1] < S || t[1] > N || t[2] < W || t[2] > E) continue;
+      const p = t[3]; if (p < (t[7] ? thrV : thr)) continue;
       const pt = m.latLngToContainerPoint([t[1], t[2]]);
-      const cls = p >= 90000 ? 't1' : p >= 15000 ? 't2' : p >= 2000 ? 't3' : 't4';
-      const fs = { t1: 15, t2: 13, t3: 12, t4: 11 }[cls], w = t[0].length * fs * .56 + 6, h = fs + 4;
-      const box = [pt.x - w / 2, pt.y - h / 2 - 9, pt.x + w / 2, pt.y + h / 2 - 9];
-      if (occ.some(o => !(box[2] < o[0] || box[0] > o[2] || box[3] < o[1] || box[1] > o[3]))) continue;
-      occ.push(box); out.push([t, cls]);
-      if (out.length > 260) break;
+      const cls = t[7] ? 't5' : p >= 90000 ? 't1' : p >= 15000 ? 't2' : p >= 2000 ? 't3' : 't4';
+      const fs = { t1: 15, t2: 13, t3: 12, t4: 11.5, t5: 11 }[cls], w = t[0].length * fs * .56 + 4, h = fs + 1;
+      // popisek nad bodem; když tam není místo, zkusí se pod ním, vpravo a vlevo
+      const pos = [['n', -w / 2, -h - 4], ['s', -w / 2, 4], ['e', 6, -h / 2], ['w', -w - 6, -h / 2]]
+        .find(o => free([pt.x + o[1], pt.y + o[2], pt.x + o[1] + w, pt.y + o[2] + h]));
+      if (!pos) continue;
+      occ.push([pt.x + pos[1], pt.y + pos[2], pt.x + pos[1] + w, pt.y + pos[2] + h], [pt.x - 3, pt.y - 3, pt.x + 3, pt.y + 3]);
+      out.push([t, cls, pos[0]]);
+      if (out.length >= max) break;
     }
-    for (const [t, cls] of out) {
-      L.marker([t[1], t[2]], { interactive: false, keyboard: false, zIndexOffset: -9000, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="tdot" style="transform:translate(-50%,-50%)"></span><span class="tl ${cls}" style="margin-top:-${cls === 't1' ? 12 : 10}px;position:absolute;left:0;top:0;transform:translate(-50%,-100%)">${esc(t[0])}</span>` }) }).addTo(g.towns);
+    for (const [t, cls, o] of out) {
+      L.marker([t[1], t[2]], { interactive: false, keyboard: false, zIndexOffset: -9000, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="tdot"></span><span class="tl ${cls} o${o}">${esc(t[0])}</span>` }) }).addTo(g.towns);
     }
   };
+  g.upd = upd;
   m.on('zoomend moveend', upd); upd();
   return g;
 }
@@ -442,7 +455,7 @@ function initMap() {
   new ResizeObserver(() => map.invalidateSize()).observe($('#map'));
 }
 function renderLegend() {
-  $('#legend').textContent = `Hranice © ČÚZK, obce © GeoNames${DOP ? DOP.src === 'ne' ? ', doprava Natural Earth (přibližně)' : ', doprava ' + (DOP.note || '© OpenStreetMap') : ''}${WAT ? ', vodstvo ' + (WAT.note || '') : ''}${ARE && ARE.src !== 'none' ? ', areály ' + (ARE.note || '') : ''}${ROA && ROA.src !== 'none' ? ', silnice ' + (ROA.note || '') : ''}${baseMode === 'sat' ? ', letecké snímky © ČÚZK' : ''}`;
+  $('#legend').textContent = `Hranice © ČÚZK, obce a vesnice © ČÚZK, GeoNames${DOP ? DOP.src === 'ne' ? ', doprava Natural Earth (přibližně)' : ', doprava ' + (DOP.note || '© OpenStreetMap') : ''}${WAT ? ', vodstvo ' + (WAT.note || '') : ''}${ARE && ARE.src !== 'none' ? ', areály ' + (ARE.note || '') : ''}${ROA && ROA.src !== 'none' ? ', silnice ' + (ROA.note || '') : ''}${baseMode === 'sat' ? ', letecké snímky © ČÚZK' : ''}`;
 }
 const onPin = it => isMob() ? showPeek(nearest(it), it.id) : openDetail(it.id, 'map');
 function clusterMarker(g) {
@@ -875,13 +888,14 @@ function setupSearch() {
   const show = () => {
     const s = norm(q.value.trim()); if (s.length < 2) { ac.classList.remove('open'); return }
     hits = [];
-    for (const t of TOWNS) { if (t[6].startsWith(s)) hits.push([0, t]); else if (t[6].includes(s)) hits.push([1, t]); if (hits.length > 60) break }
+    // přesný název, pak začátek názvu, pak kdekoli uvnitř; obce mají přednost před vesnicemi stejného jména
+    for (const t of PLACES) { const k = t[6] === s ? 0 : t[6].startsWith(s) ? 1 : t[6].includes(s) ? 2 : 3; if (k < 3) hits.push([k, t]) }
     const okr = [...new Set(TOWNS.map(t => t[4]))].filter(o => norm(o).startsWith(s)).slice(0, 2);
-    hits.sort((a, b) => a[0] - b[0] || (b[1][3] - a[1][3]));
-    hits = [...hits.slice(0, 6), ...okr.map(o => ['okres', o])];
+    hits.sort((a, b) => a[0] - b[0]);
+    hits = [...hits.slice(0, 8), ...okr.map(o => ['okres', o])];
     sel = 0;
     ac.innerHTML = hits.map((h, i) => h[0] === 'okres' ? `<button data-i="${i}" class="${i === sel ? 'on' : ''}"><span>Okres ${esc(h[1])}</span><small>celý okres</small></button>`
-      : `<button data-i="${i}" class="${i === sel ? 'on' : ''}"><span>${esc(h[1][0])}</span><small>${h[1][4] !== h[1][0] ? 'okres ' + esc(h[1][4]) : nf.format(h[1][3]) + ' obyvatel'}</small></button>`).join('') || '<button disabled><span>Takovou obec neznáme</span><small>zkuste jiný název</small></button>';
+      : `<button data-i="${i}" class="${i === sel ? 'on' : ''}"><span>${esc(h[1][0])}</span><small>${h[1][7] ? `část obce ${esc(h[1][7])}, okres ${esc(h[1][4])}` : h[1][4] !== h[1][0] ? 'okres ' + esc(h[1][4]) : nf.format(h[1][3]) + ' obyvatel'}</small></button>`).join('') || '<button disabled><span>Takové místo neznáme</span><small>zkuste jiný název</small></button>';
     ac.classList.add('open');
   };
   const go = i => {
@@ -892,7 +906,7 @@ function setupSearch() {
       q.value = 'Okres ' + h[1];
     } else {
       const t = h[1]; q.value = t[0];
-      map.setView([t[1], t[2]], t[3] > 300000 ? 11 : t[3] > 50000 ? 11.5 : 12, { animate: false });
+      map.setView([t[1], t[2]], t[3] > 300000 ? 11 : t[3] > 50000 ? 11.5 : t[7] ? 12.75 : 12, { animate: false });
       const pulse = L.circleMarker([t[1], t[2]], { radius: 28, color: resolveColor('--link'), weight: 3, fillOpacity: .08, interactive: false }).addTo(map);
       setTimeout(() => pulse.remove(), 2600);
     }

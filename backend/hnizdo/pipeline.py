@@ -2,7 +2,8 @@
 import datetime as dt, json, logging, re, time, uuid
 from concurrent.futures import ThreadPoolExecutor
 from . import config, db
-from .normalize import finalize, km, to_int
+from functools import lru_cache
+from .normalize import finalize, km, obce, to_int
 from . import scrapers, money, nearby
 from .scrapers.base import RateLimited
 
@@ -223,6 +224,11 @@ def scrape_all():
     return tot
 
 
+@lru_cache(maxsize=1)
+def _pops():
+    return {(o["name"], o["okres"]): o["pop"] for o in obce()}
+
+
 DESC_SHORT = 400      # ve výpisu jen začátek popisu (pro fulltext), celý popis přes /api/listing/<id>
 
 
@@ -262,6 +268,8 @@ def items(offer=None, grp=None, short=False):
                 it.update(nearby.distances(it["lat"], it["lon"]))
         except Exception as e:
             log.debug("vzdálenosti %s: %s", g, e)
+        if not it.get("pop"):                 # dřív u malých obcí počet obyvatel chyběl
+            it["pop"] = _pops().get((it.get("town"), it.get("okres")))
         if short:
             if it.get("desc") and len(it["desc"]) > DESC_SHORT:
                 it["desc"], it["descMore"] = it["desc"][:DESC_SHORT], 1
