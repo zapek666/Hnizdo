@@ -5,21 +5,24 @@
 <title>Hnízdo – import stránky</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-  body{font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:#f6f4ef;color:#1d2a25}
-  main{padding:22px 24px}
-  h1{font-size:17px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
-  .logo{width:26px;height:26px;border-radius:7px;background:#0f5b45;display:grid;place-items:center;color:#fff;font-size:14px}
-  .box{background:#fff;border:1px solid #e3dfd5;border-radius:10px;padding:14px 16px}
-  .ok{color:#0f5b45;font-weight:600}.err{color:#d2553a;font-weight:600}
-  .muted{color:#6b756f;font-size:13px;margin-top:8px}
-  ul{margin:8px 0 0;padding-left:18px;font-size:13px}
-  .spin{display:inline-block;width:14px;height:14px;border:2px solid #cfd8d3;border-top-color:#0f5b45;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px;margin-right:6px}
+  @font-face{font-family:"Schibsted Grotesk";src:url(fonts/schibsted-latin-ext.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+100-2FF,U+1E00-1EFF,U+20A0-20CF}
+  @font-face{font-family:"Schibsted Grotesk";src:url(fonts/schibsted-latin.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+0-FF,U+2000-206F,U+2212}
+  :root{color-scheme:light dark}
+  body{font:16px/1.5 "Schibsted Grotesk",system-ui,sans-serif;margin:0;background:light-dark(#fff,#10181f);color:light-dark(#16232e,#e8eef2)}
+  main{padding:22px 24px;max-width:520px}
+  h1{font-size:20px;font-weight:800;letter-spacing:-.02em;margin:0 0 16px;display:flex;align-items:center;gap:10px}
+  h1 svg{width:32px;height:32px}
+  .box{background:light-dark(#eff3f4,#1a252e);border-radius:8px;padding:14px 16px}
+  .ok{color:light-dark(#1f6d39,#6fcf8f);font-weight:700}.err{color:light-dark(#c21f2b,#ff7a80);font-weight:700}
+  .muted{color:light-dark(#5a6b78,#9aabb8);font-size:14px;margin-top:12px}
+  ul{margin:8px 0 0;padding-left:18px;font-size:14px}
+  .spin{display:inline-block;width:14px;height:14px;border:2px solid light-dark(#c9d3d9,#3a4a56);border-top-color:#d3232f;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px;margin-right:8px}
   @keyframes s{to{transform:rotate(360deg)}}
 </style>
 </head>
 <body>
 <main>
-  <h1><span class="logo">H</span>Do Hnízda</h1>
+  <h1><svg viewBox="0 0 40 40" aria-hidden="true"><rect x=".75" y=".75" width="38.500" height="38.500" rx="7" fill="#fff" stroke="#c9d1d7" stroke-width="1.500"/><path d="M2 25 20 9l18 16v8L20 17 2 33z" fill="#d3232f"/></svg>Do Hnízda</h1>
   <div class="box" id="msg"><span class="spin"></span>Čekám na stránku z prohlížeče…</div>
   <div class="muted" id="hint">Okno se otevírá záložkou „Do Hnízda“ na stránce realitního serveru.</div>
 </main>

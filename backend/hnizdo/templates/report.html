@@ -1,30 +1,30 @@
 <!DOCTYPE html>
 <html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{{ s.name }}</title></head>
-<body style="margin:0;background:#eef1ef;font-family:Arial,Helvetica,sans-serif;color:#14201b">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef1ef;padding:20px 0"><tr><td align="center">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid #dfe5e2">
-<tr><td style="background:#0d5a49;color:#ffffff;padding:20px 24px">
-  <div style="font-size:20px;font-weight:bold">Hnízdo · {{ s.name }}</div>
+<body style="margin:0;background:#eff3f4;font-family:Arial,Helvetica,sans-serif;color:#16232e">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eff3f4;padding:20px 0"><tr><td align="center">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid #dbe2e6">
+<tr><td style="background:#ffffff;border-top:6px solid #d3232f;border-bottom:1px solid #dbe2e6;padding:20px 24px">
+  <div style="font-size:20px;font-weight:bold">{{ s.name }}</div>
   <div style="font-size:14px;margin-top:4px">{{ new|length }} {{ 'nový inzerát' if new|length == 1 else 'nové inzeráty' if new|length < 5 else 'nových inzerátů' }}{% if drops %} a {{ drops|length }} zlevněných{% endif %}</div>
-  <div style="font-size:12px;margin-top:8px;opacity:.85">{{ summary }}</div>
+  <div style="font-size:12px;margin-top:8px;color:#5a6b78">{{ summary }}</div>
 </td></tr>
 {% for sec, rows in [('Nové', new), ('Zlevněné', drops)] if rows %}
 <tr><td style="padding:16px 24px 4px;font-size:15px;font-weight:bold">{{ sec }}</td></tr>
 {% for it in rows %}
-<tr><td style="padding:12px 24px;border-top:1px solid #e6ebe8">
+<tr><td style="padding:12px 24px;border-top:1px solid #dbe2e6">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
   {% if it.img %}<td width="132" valign="top"><a href="{{ it.link }}"><img src="{{ it.img }}" width="120" height="84" alt="" style="display:block;border-radius:6px;object-fit:cover;border:0"></a></td>{% endif %}
   <td valign="top" style="font-size:14px;line-height:1.45">
-    <a href="{{ it.link }}" style="color:#14201b;font-weight:bold;text-decoration:none">{{ it.title }}</a><br>
+    <a href="{{ it.link }}" style="color:#16232e;font-weight:bold;text-decoration:none">{{ it.title }}</a><br>
     {{ it.town }}, okres {{ it.okres }}<br>
-    <span style="color:#0d5a49;font-weight:bold;font-size:16px">{{ it.price_txt }}</span>
-    {% if it.drop %}<span style="color:#e0532b;font-weight:bold"> −{{ it.drop }} %</span>{% endif %}<br>
-    <span style="color:#5a6862;font-size:12px">{{ it.facts }}</span><br>
-    {% for s2 in it.sources %}<a href="{{ s2.url }}" style="color:#0d5a49;font-size:12px;margin-right:10px">{{ s2.name }}</a>{% endfor %}
+    <span style="color:#16232e;font-weight:bold;font-size:18px">{{ it.price_txt }}</span>
+    {% if it.drop %}<span style="color:#c21f2b;font-weight:bold"> −{{ it.drop }} %</span>{% endif %}<br>
+    <span style="color:#5a6b78;font-size:12px">{{ it.facts }}</span><br>
+    {% for s2 in it.sources %}<a href="{{ s2.url }}" style="color:#1b5c9e;font-size:12px;margin-right:10px">{{ s2.name }}</a>{% endfor %}
   </td></tr></table>
 </td></tr>
 {% endfor %}{% endfor %}
-<tr><td style="padding:16px 24px;font-size:12px;color:#5a6862;border-top:1px solid #e6ebe8">
-Report podle uloženého hledání „{{ s.name }}“ ({{ freq }}). Frekvenci změníte nebo odběr zrušíte v aplikaci: <a href="{{ app_url }}" style="color:#0d5a49">{{ app_url }}</a>
+<tr><td style="padding:16px 24px;font-size:12px;color:#5a6b78;border-top:1px solid #dbe2e6">
+Report podle uloženého hledání „{{ s.name }}“ ({{ freq }}). Frekvenci změníte nebo odběr zrušíte v aplikaci: <a href="{{ app_url }}" style="color:#1b5c9e">{{ app_url }}</a>
 </td></tr>
 </table></td></tr></table></body></html>
