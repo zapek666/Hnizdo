@@ -16,7 +16,7 @@ on:
     paths: ["config/**", "inbox/**", "web/**", "backend/**"]
 
 concurrency:
-  group: hnizdo-${{ (inputs.mode == 'test-email' || inputs.mode == 'test-idnes') && 'test' || 'main' }}
+  group: hnizdo-${{ (inputs.mode == 'test-email' || inputs.mode == 'test-idnes' || inputs.mode == 'stav') && 'test' || 'main' }}
   cancel-in-progress: false
 
 permissions:
@@ -26,6 +26,14 @@ permissions:
   id-token: write
 
 jobs:
+  stav:                  # výpis stavu webu (nic nestahuje)
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'stav'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/stav.py https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+
   test-idnes:            # jediný dotaz pod vlastním jménem programu: pouští nás iDNES?
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'test-idnes'
     runs-on: ubuntu-latest
@@ -79,7 +87,7 @@ jobs:
               sys.exit(1)
 
   run:
-    if: github.event_name != 'workflow_dispatch' || (inputs.mode != 'test-email' && inputs.mode != 'test-idnes')
+    if: github.event_name != 'workflow_dispatch' || (inputs.mode != 'test-email' && inputs.mode != 'test-idnes' && inputs.mode != 'stav')
     runs-on: ubuntu-latest
     timeout-minutes: 350
     environment:
