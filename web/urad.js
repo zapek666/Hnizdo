@@ -41,18 +41,33 @@ window.Urad = function (X) {
   const Dyn = L.Layer.extend({
     initialize(fn, o) { this.fn = fn; this.o = o },
     onAdd(m) { m.on('moveend', this._later, this); this._go() },
-    onRemove(m) { m.off('moveend', this._later, this); clearTimeout(this._t); this._drop('_img'); this._drop('_nxt') },
+    onRemove(m) { m.off('moveend', this._later, this); clearTimeout(this._t); this._tk = null; this._drop('_img'); this._drop('_nxt') },
     _drop(k) { if (this[k]) { this[k].remove(); this[k] = null } },
     _later() { clearTimeout(this._t); this._t = setTimeout(() => this._go(), 220) },
     refresh() { if (this._map) this._go() },
     _go() {
       const m = this._map; if (!m) return; this._drop('_nxt');
-      if (m.getZoom() < this.o.min) return this._drop('_img');
+      if (m.getZoom() < this.o.min) { this._tk = null; return this._drop('_img') }
       const b = m.getBounds(), s = m.getSize(), sw = P3(b.getSouthWest()), ne = P3(b.getNorthEast()); if (!s.x || !s.y) return;
-      const k = Math.min(Math.max(1, (typeof this.o.k === 'function' ? this.o.k(m.getZoom()) : this.o.k) || Math.min(devicePixelRatio || 1, 2)), 2000 / Math.max(s.x, s.y));
+      const k = Math.min(Math.max(1, (typeof this.o.k === 'function' ? this.o.k(m.getZoom()) : this.o.k) || Math.min(devicePixelRatio || 1, 2)), (this.o.max || 2000) / Math.max(s.x, s.y));
       const u = this.fn([sw.x, sw.y, ne.x, ne.y].map(v => v.toFixed(1)).join(','), Math.round(s.x * k), Math.round(s.y * k), k, b);
       if (!u) return this._drop('_img');
-      const i = this._nxt = L.imageOverlay(u, b, { pane: this.o.pane || 'urad', opacity: this.o.op || .6, interactive: false });
+      if (this.o.thick) return this._thick(u, b, s, k);
+      this._show(u, b, sw, ne);
+    },
+    // tenké čáry z podrobného obrázku: zmenší na obrazovku a zesílí, aby byly vidět i na satelitní mapě
+    _thick(u, b, s, k) {
+      const t = this._tk = {}, im = new Image(); im.crossOrigin = 'anonymous';
+      im.onerror = () => { if (this._tk === t && this._map) { this._drop('_img'); if (++failN === 2) X.toast('Některá úřední mapa teď neodpovídá, zkuste to později') } };
+      im.onload = () => {
+        if (this._tk !== t || !this._map) return; const q = Math.min(devicePixelRatio || 1, 2), c = document.createElement('canvas'), x = c.getContext('2d'), w = c.width = Math.round(s.x * q), h = c.height = Math.round(s.y * q), r = (k > 2.2 ? .8 : .45) * q;
+        for (const [i, j] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [.7, .7], [-.7, .7], [.7, -.7], [-.7, -.7]]) x.drawImage(im, i * r, j * r, w, h);
+        c.toBlob(o => { if (this._tk !== t || !this._map || !o) return; const n = URL.createObjectURL(o); this._show(n, b); setTimeout(() => URL.revokeObjectURL(n), 15000) });
+      };
+      im.src = u;
+    },
+    _show(u, b, sw, ne) {
+      const m = this._map; this._drop('_nxt'); const i = this._nxt = L.imageOverlay(u, b, { pane: this.o.pane || 'urad', opacity: this.o.op || .6, interactive: false });
       i.on('load', () => { if (this._nxt === i && this.o.clip) i.getElement().style.clipPath = clipP(this.o.clip, sw, ne); if (this._nxt === i) { this._drop('_img'); this._img = i; this._nxt = null } });
       i.on('error', () => { if (this._nxt === i) { this._drop('_nxt'); this._drop('_img'); if (++failN === 2) X.toast('Některá úřední mapa teď neodpovídá, zkuste to později') } });
       i.addTo(m);
@@ -68,9 +83,10 @@ window.Urad = function (X) {
 
   // digitální technická mapa: sítě, které do ní předávají jejich správci (ČEZ, EG.D, CETIN, plynárny, vodárny, obce)
   const dtmU = (svc, l, bb, w, h, q) => `${DTM}${svc}?` + new URLSearchParams({ service: 'WMS', version: '1.3.0', request: 'GetMap', layers: l, styles: '', crs: 'EPSG:3857', bbox: bb, width: w, height: h, format: 'image/png', transparent: true, ...q });
+  // nízké napětí a přípojky služba kreslí jen v měřítku podrobnějším než 1 : 800 (0,27 m na bod obrázku), proto se od přiblížení 17 žádá o jemnější obrázek
   const Dtm = (l, pr) => {
-    const o = { op: .95, pane: 'uradv', k: z => z < 16.3 ? 2 : 1.4 };
-    return [new Dyn((bb, w, h) => dtmU('dtm_ti_ver', l, bb, w, h), { ...o, min: 14.7 }), ...(pr ? [new Dyn((bb, w, h) => dtmU('dtm_pripojky', pr, bb, w, h), { ...o, min: 18.3, k: 2 })] : [])];
+    const mpp = z => 156543.034 / 2 ** z, o = { op: 1, pane: 'uradv', thick: 1, max: 4096, k: z => z >= 17 ? Math.max(1.5, mpp(z) / .265) : 2 };
+    return [new Dyn((bb, w, h) => dtmU('dtm_ti_ver', l, bb, w, h), { ...o, min: 14.7 }), ...(pr ? [new Dyn((bb, w, h) => { const c = bb.split(','); return (c[2] - c[0]) / w > .28 ? null : dtmU('dtm_pripojky', pr, bb, w, h) }, { ...o, min: 17 })] : [])];
   };
 
   /* ---------- vrstvy: čáry ze ZABAGED ---------- */
@@ -151,7 +167,7 @@ window.Urad = function (X) {
      porovnají se s hranicemi parcel a u elektřiny se v nich zjistí napětí. */
   const SITE = { el: ['el_ved', 'el_ved_prip'], tel: ['el_kom'], voda: ['voda', 'vod_prip'], kan: ['kan', 'kan_prip'], plyn: ['plyn', 'plyn_prip'] }, R_SITE = 90;
   const _dt = {}; const sitDtm = (la, lo) => _dt[la + ',' + lo] ||= (async () => {
-    const par = await parcels(la, lo).catch(() => []), c = P3(L.latLng(la, lo)), sc = 1 / Math.cos(la * Math.PI / 180), h = R_SITE * sc, W = 720, bb = [c.x - h, c.y - h, c.x + h, c.y + h], px = 2 * h / W;
+    const par = await parcels(la, lo).catch(() => []), c = P3(L.latLng(la, lo)), sc = 1 / Math.cos(la * Math.PI / 180), h = R_SITE * sc, W = 1080, bb = [c.x - h, c.y - h, c.x + h, c.y + h], px = 2 * h / W;
     const ll = (i, j) => { const p = L.CRS.EPSG3857.unproject(L.point(bb[0] + (i + .5) * px, bb[3] - (j + .5) * px)); return [p.lat, p.lng] };
     const scan = async (svc, l) => {
       const ac = new AbortController(), t = setTimeout(() => ac.abort(), 20000);
@@ -159,8 +175,8 @@ window.Urad = function (X) {
         const r = await fetch(dtmU(svc, l, bb.join(','), W, W), { signal: ac.signal }); if (!r.ok || !/png/.test(r.headers.get('content-type') || '')) throw new Error('DTM');
         const im = await createImageBitmap(await r.blob()), cv = document.createElement('canvas'); cv.width = cv.height = W; const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
         const d = x.getImageData(0, 0, W, W).data, seen = {}, o = [];
-        // jeden bod na čtverec 1,5 × 1,5 m, nejsytější pixel
-        for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { const a = d[(j * W + i) * 4 + 3]; if (a < 140) continue; const k = (j / 6 | 0) * 1000 + (i / 6 | 0); if (!seen[k]) o.push(seen[k] = { i, j, a, svc, l }); else if (a > seen[k].a) Object.assign(seen[k], { i, j, a }) }
+        // jeden bod na čtverec 1,5 × 1,5 m, nejsytější pixel (šedé jsou jen obrysy provozního prostoru)
+        for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { const n = (j * W + i) * 4, a = d[n + 3]; if (a < 90 || Math.max(d[n], d[n + 1], d[n + 2]) - Math.min(d[n], d[n + 1], d[n + 2]) < 70) continue; const k = (j / 9 | 0) * 1000 + (i / 9 | 0); if (!seen[k]) o.push(seen[k] = { i, j, a, svc, l }); else if (a > seen[k].a) Object.assign(seen[k], { i, j, a }) }
         for (const p of o) { [p.la, p.lo] = ll(p.i, p.j); p.d = Math.hypot((p.la - la) * 111200, (p.lo - lo) * 111320 / sc) }
         return o;
       } finally { clearTimeout(t) }
@@ -171,7 +187,7 @@ window.Urad = function (X) {
     out.pos = (p, r) => { const d = lineD(p.la, p.lo, r); return inPoly(p.la, p.lo, r) ? -d : d };
     // u elektřiny napětí v bodech na parcelách a do 10 m od nich
     const cand = []; for (const p of out.el) { p.in = par.map(q => out.pos(p, q.r)); const m = par.length ? Math.min(...p.in) : p.d; if (m <= 10) cand.push([m > -.7, p]) }
-    const pick = []; for (const [, p] of cand.sort((a, b) => a[0] - b[0])) if (pick.length < 32 && !pick.some(q => q.l === p.l && Math.hypot(q.i - p.i, q.j - p.j) < 24)) pick.push(p);
+    const pick = []; for (const [, p] of cand.sort((a, b) => a[0] - b[0])) if (pick.length < 40 && !pick.some(q => q.l === p.l && Math.hypot(q.i - p.i, q.j - p.j) < 32)) pick.push(p);
     const jobs = [...pick]; out.ved = [];
     await Promise.all([0, 1, 2, 3, 4, 5].map(async () => { for (let p; p = jobs.pop();) { try {
       const ac = new AbortController(), t = setTimeout(() => ac.abort(), 12000), d = await fetch(dtmU(p.svc, p.l, bb.join(','), W, W, { request: 'GetFeatureInfo', query_layers: p.l, i: p.i, j: p.j, info_format: 'application/json', feature_count: 20 }), { signal: ac.signal }).then(r => r.json()); clearTimeout(t);
@@ -401,7 +417,7 @@ window.Urad = function (X) {
         for (const x of L1) { const d = lineD(la, lo, x.p); if (!(x.v in best) || d < best[x.v]) best[x.v] = d }
         const hit = new Set();
         par.forEach((p, i) => {
-          if (!dt) return; const uv = dt.ved.filter(v => v.p.in[i] < -.7), u = f => uv.find(f), kv = v => v.kv ? ' ' + String(v.kv).replace('.', ',') + ' kV' : '', kdo = v => v.kdo ? ` Správce: ${esc(v.kdo.trim())}.` : '';
+          if (!dt) return; const uv = dt.ved.filter(v => v.p.in[i] < -.7), u = f => uv.find(f), kv = v => v.kv ? ' ' + String(v.kv).replace('.', ',') + ' kV' : '', kdo = v => v.kdo ? ` Správce: ${esc(v.kdo.trim().replace(/\.$/, ''))}.` : '';
           const vn = u(v => v.vn && !v.zem), vk = u(v => v.vn && v.zem), nn = u(v => !v.vn && !v.zem), nk = u(v => !v.vn && v.zem), bl = vn ? null : dt.ved.filter(v => v.vn && !v.zem && v.p.in[i] <= 7).sort((a, b) => a.p.in[i] - b.p.in[i])[0], w = v => opV(v.kv);
           if (vn || bl) { const v = vn || bl; hit.add(v.vvn ? v.kv : 0); o.push([vn ? 'bad' : 'warn', `Vysoké napětí${kv(v)} ${vn ? 'vede přes' : 'zasahuje ochranným pásmem na'} ${pn(p)}`, `${pd(p)}Do ${w(v)} m od krajního vodiče se bez souhlasu správce sítě nesmí stavět a stromy tam mohou mít nejvýš 3 m.${w(v) === 7 ? ' U vedení z doby před rokem 1995 je pásmo 10 m.' : ''}${kdo(v)}`]) }
           if (vk) o.push(['warn', `Podzemní kabel vysokého napětí${kv(vk)} pod ${pi(p)}`, `${pd(p)}Do 1 m od kabelu se bez souhlasu správce nesmí stavět ani kopat.${kdo(vk)}`]);
@@ -426,10 +442,10 @@ window.Urad = function (X) {
         const u = [], bl = [], ne = [], ne2 = k => Math.max(5, Math.round(k / 5) * 5);
         for (const k in NM) {
           if (!d[k].length) { ne.push(NM[k]); continue }
-          const m = Math.min(...d[k].map(p => dum.length ? Math.min(...dum.map(q => d.pos(p, q.r))) : p.d)); m <= 1.5 ? u.push(NM[k]) : bl.push(`${NM[k]} ${ne2(m)} m`);
+          const m = Math.min(...d[k].map(p => dum.length ? Math.min(...dum.map(q => d.pos(p, q.r))) : p.d)); m <= 6 ? u.push(NM[k]) : bl.push(`${NM[k]} ${ne2(m)} m`);
         }
         const V = (a, t) => a.length ? `${t} ${a.join(', ')}. ` : '', od = dum.length ? 'od domu' : 'od bodu na mapě';
-        o.push(['info', u.length ? `K domu vede ${u.join(', ')}` : `Sítě v dosahu: ${bl.map(x => x.replace(/ \d+ m$/, '')).join(', ')}`, `${V(bl, `Nejblíž ${od}:`)}${V(ne, 'Do 90 m není zakreslená síť:')}Přípojky a některé sítě v mapě chybí, proto se zeptejte i prodávajícího.`]);
+        o.push(['info', u.length ? `Sítě u domu: ${u.join(', ')}` : `Sítě v dosahu: ${bl.map(x => x.replace(/ \d+ m$/, '')).join(', ')}`, `${V(bl, `Nejblíž ${od}:`)}${V(ne, 'Do 90 m není zakreslená síť:')}Jestli je dům opravdu připojený, ověřte u prodávajícího. Některé sítě v mapě chybí.`]);
         for (const p of poz) {
           if (p.a.druhpozemkukod === 13) continue; const z = ['voda', 'kan', 'plyn', 'tel'].filter(k => d[k].some(x => d.pos(x, p.r) < -1)).map(k => NM[k]);
           if (z.length) o.push(['info', `Přes ${pn(p)} vede ${z.join(', ')}`, `${pd(p)}Může to být přípojka domu nebo cizí vedení. Nad ním a těsně u něj se nesmí stavět.`]);
