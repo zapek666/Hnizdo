@@ -8,6 +8,7 @@ Výsledek je srovnaný s úřední mapou tam, kde existuje: oprava K podle tří
 Spouští se na GitHubu: Actions → Hnízdo → mode „provoz“."""
 import datetime as dt, json, math, statistics, sys, time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import httpx
 
@@ -53,14 +54,20 @@ def dense(path, step=.3):
 
 
 def covered(pts):
-    hit = [False] * len(pts)
-    for svc in ("Silnice_Ldvn", "Aglomerace_Silnice_Ldvn"):
-        for i in range(0, len(pts), 400):
-            d = post(SHM.format(svc), {"geometryType": "esriGeometryMultipoint", "returnFirstValueOnly": "true",
-                                       "geometry": json.dumps({"points": [[round(x, 6), round(y, 6)] for x, y in pts[i:i + 400]], "spatialReference": {"wkid": 4326}})})
-            for s in d.get("samples", []):
-                try: hit[i + s["locationId"]] |= float(s["value"]) > 0
-                except (ValueError, TypeError): pass
+    hit = [False] * len(pts); B = 900
+    def one(job):
+        svc, i = job
+        d = post(SHM.format(svc), {"geometryType": "esriGeometryMultipoint", "returnFirstValueOnly": "true",
+                                   "geometry": json.dumps({"points": [[round(x, 5), round(y, 5)] for x, y in pts[i:i + B]], "spatialReference": {"wkid": 4326}})})
+        for s in d.get("samples", []):
+            try:
+                if float(s["value"]) > 0: hit[i + s["locationId"]] = True
+            except (ValueError, TypeError): pass
+    jobs = [(svc, i) for svc in ("Silnice_Ldvn", "Aglomerace_Silnice_Ldvn") for i in range(0, len(pts), B)]
+    print("bodů", len(pts), "dotazů", len(jobs), flush=True)
+    with ThreadPoolExecutor(3) as ex:
+        for n, _ in enumerate(ex.map(one, jobs)):
+            if n % 20 == 0: print(n, time.strftime("%H:%M:%S"), flush=True)
     return hit
 
 
@@ -87,7 +94,7 @@ def main():
         a = f["attributes"]; sv = a["SV"] or 0; c = int(a["PKOD_TR_K"] or 4) if str(a["PKOD_TR_K"]) in "1234" else 4
         if sv < 100 or not f.get("geometry"): continue
         byref[a["PSILNICE"].strip()].append((sv, a["TV"] or 0))
-        for p in f["geometry"]["paths"]: roads.append([a["PSILNICE"].strip(), c, sv, emission(sv, a["TV"] or 0, c), 1, dense(p)])
+        for p in f["geometry"]["paths"]: roads.append([a["PSILNICE"].strip(), c, sv, emission(sv, a["TV"] or 0, c), 1, dense(p, .3 if c <= 2 else .6)])
     # dálnice a rychlostní silnice, které sčítání nemá (nově otevřené): provoz podle ostatních úseků téže silnice
     cell = lambda q: (int(q[0] / .005), int(q[1] / .0035)); grid = set()
     for r in roads:
@@ -110,7 +117,7 @@ def main():
         while j < len(h):                              # krátká mezera v úřední mapě bývá tunel → nechat být
             k = j
             while k < len(h) and h[k] == h[j]: k += 1
-            if not h[j] and j > 0 and k < len(h) and (k - j) * .3 < (2.4 if c == 1 else .7): h[j:k] = [True] * (k - j)
+            if not h[j] and j > 0 and k < len(h) and sum(km(a, b) for a, b in zip(p[j:k], p[j + 1:k])) < (2.4 if c == 1 else .7): h[j:k] = [True] * (k - j)
             j = k
         j = 0
         while j < len(p) - 1:
