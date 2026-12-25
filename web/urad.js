@@ -77,6 +77,8 @@ window.Urad = function (X) {
   const clipP = (ring, sw, ne) => 'polygon(' + ring.map(c => { const p = P3(L.latLng(c[1], c[0])); return `${((p.x - sw.x) / (ne.x - sw.x) * 100).toFixed(2)}% ${((ne.y - p.y) / (ne.y - sw.y) * 100).toFixed(2)}%` }).join(',') + ')';
   const _ob = {}; const obRing = t => _ob[t[1] + ',' + t[2]] ||= at(RUI + '/12', t[1], t[2], 0, { returnGeometry: true, outFields: 'kod', geometryPrecision: 5, maxAllowableOffset: .0001 }).then(f => f[0] ? f[0].geometry.rings.sort((a, b) => b.length - a.length)[0] : null).catch(() => null);
   const exp = (svc, q) => (bb, w, h, k) => `${svc}/export?` + new URLSearchParams({ f: 'image', format: 'png32', transparent: true, bboxSR: 3857, imageSR: 3857, size: w + ',' + h, dpi: Math.round(96 * k), bbox: bb, ...q });
+  // geologické mapy se v podrobném měřítku samy vypínají, proto se jim hlásí měřítko nejvýš 1 : 10 000 (tvary se nemění, jen se zvětší)
+  const expG = (svc, q) => (bb, w, h, k) => { const c = bb.split(','), mpp = (c[2] - c[0]) / w; return exp(svc, { ...q, dpi: Math.max(Math.round(96 * k), Math.ceil(254 / mpp)) })(bb, w, h, k) };
   const expI = svc => (bb, w, h) => `${svc}/exportImage?` + new URLSearchParams({ f: 'image', format: 'png32', bboxSR: 3857, imageSR: 3857, size: w + ',' + h, bbox: bb });
   const fill = (c, style = 'esriSFSSolid', oc) => ({ type: 'simple', symbol: { type: 'esriSFS', style, color: c, outline: oc ? { type: 'esriSLS', style: 'esriSLSSolid', color: oc, width: 1.2 } : null } });
   const own = l => ({ dynamicLayers: JSON.stringify(l.map(([id, r]) => ({ id, source: { type: 'mapLayer', mapLayerId: id }, drawingInfo: { renderer: r } }))) });
@@ -393,7 +395,7 @@ window.Urad = function (X) {
   const V_ELEC = s => { const v = volt(s.napeti); return { c: v > 220 ? '#8a1c9c' : v > 110 ? '#c2185b' : v > 35 ? '#e0432b' : '#a8660a', w: v > 110 ? 2.6 : v > 35 ? 2.2 : 1.5, op: opV(v), vn: v <= 35 } };
   const DEF = [
     ['Pozemky a územní plány', [
-      ['kat', 'Katastrální mapa', 16, 'Hranice a čísla parcel, budovy.', () => new Dyn((bb, w, h) => KN + '?' + new URLSearchParams({ service: 'WMS', version: '1.1.1', request: 'GetMap', styles: '', format: 'image/png', transparent: true, srs: 'EPSG:3857', width: w, height: h, bbox: bb, layers: X.sat() ? 'KN_I' : 'KN' }), { min: 16, op: 1, pane: 'uradk', k: 1 })],
+      ['kat', 'Katastrální mapa', 16, 'Hranice a čísla parcel, budovy. Klepnutím na parcelu ji vyberete a uvidíte výměru, druh pozemku a odkaz na vlastníka.', () => new Dyn((bb, w, h) => KN + '?' + new URLSearchParams({ service: 'WMS', version: '1.1.1', request: 'GetMap', styles: '', format: 'image/png', transparent: true, srs: 'EPSG:3857', width: w, height: h, bbox: bb, layers: X.sat() ? 'KN_I' : 'KN' }), { min: 16, op: 1, pane: 'uradk', k: 1 })],
       ['up', 'Územní plány obcí', 12.5, 'Hlavní výkres. Jako mapu ho zveřejňuje jen Jihočeský a Moravskoslezský kraj a Praha. Jinde klepněte na Prověřit místo a otevřete dokumenty obce.', () => new Up()],
     ]],
     ['Voda', [
@@ -421,16 +423,17 @@ window.Urad = function (X) {
       ['pam', 'Památky a památkové zóny', 10, sw('rgba(255,0,0,.3)', 'rezervace') + sw('rgba(0,112,255,.3)', 'zóna') + sw('rgba(130,130,130,.35)', 'ochranné pásmo') + sw(hat('#005ce6'), 'kulturní památka'), () => new Dyn(exp(NPU, { layers: 'show:13,14,18,19,20,21' }), { min: 10, op: .85 })],
     ]],
     ['Podloží a hluk', [
-      ['pod', 'Poddolovaná území a stará důlní díla', 9, '', () => new Dyn(exp(GEO + 'Dulni_Dila/poddolovana_uzemi/MapServer', { layers: 'show:1' }), { min: 9, op: .55 }), '#7f1b1b'],
-      ['ses', 'Sesuvy půdy', 10, '', () => new Dyn(exp(GEO + 'Geohazardy/svahove_nestability/MapServer', own([[1, fill([225, 90, 30, 150], 'esriSFSSolid', [180, 60, 10, 255])]])), { min: 10, op: .8 }), '#e15a1e'],
-      ['rad', 'Radon v podloží', 9.5, sw('#ffbebe', 'vysoký') + sw('#ffd37f', 'střední') + sw('#ffffbe', 'nízký'), () => new Dyn(exp(GEO + 'Geohazardy/radon50/MapServer', { layers: 'show:1' }), { min: 9.5, op: .6 })],
+      ['pod', 'Poddolovaná území a stará důlní díla', 9, '', () => new Dyn(expG(GEO + 'Dulni_Dila/poddolovana_uzemi/MapServer', { layers: 'show:1' }), { min: 9, op: .55 }), '#7f1b1b'],
+      ['ses', 'Sesuvy půdy', 10, '', () => new Dyn(expG(GEO + 'Geohazardy/svahove_nestability/MapServer', own([[1, fill([225, 90, 30, 150], 'esriSFSSolid', [180, 60, 10, 255])]])), { min: 10, op: .8 }), '#e15a1e'],
+      ['rad', 'Radon v podloží', 9.5, sw('#ffbebe', 'vysoký') + sw('#ffd37f', 'střední') + sw('#ffffbe', 'nízký') + 'Mapa v měřítku 1 : 50 000, hranice jsou přesné na desítky metrů.', () => new Dyn(expG(GEO + 'Geohazardy/radon50/MapServer', { layers: 'show:1' }), { min: 9.5, op: .6 })],
+      ['hor', 'Horniny v podloží', 9.5, 'Každá hornina má svou barvu. Její název uvidíte, když vyberete parcelu nebo prověříte místo. Mapa v měřítku 1 : 50 000.', () => new Dyn(expG(GEO + 'Geologie/geologicka_mapa50/MapServer', { layers: 'show:2' }), { min: 9.5, op: .55 }), '#f29ac4'],
       ['loz', 'Ložiska surovin a těžba', 9, sw('#d79e9e', 'dobývací prostor') + sw('#beffe8', 'chráněné ložisko'), () => new Dyn(exp(RUI, { layers: 'show:22,24' }), { min: 9, op: .8 })],
       ['hluk', 'Hluk ze silnic a železnic', 8, HP.map(([d, c]) => sw(c, d + (d === 75 ? ' dB a víc' : ' dB'))).join('') + 'Úřední hluková mapa 2022 včetně velkých měst. Silnice, které v ní nejsou (nové úseky dálnic a méně vytížené silnice), jsou dopočtené z provozu v roce 2025, bez vlivu terénu, domů a protihlukových stěn.',
-        () => L.layerGroup([...['Silnice', 'Zeleznice', 'Aglomerace_Silnice', 'Aglomerace_Zeleznice'].map(n => new Dyn(expI(SHM + n + '_Ldvn/ImageServer'), { min: 8, op: .6, k: 1 })), new Hluk()])],
+        () => L.layerGroup([...['Silnice', 'Zeleznice', 'Aglomerace_Silnice', 'Aglomerace_Zeleznice'].map(n => new Dyn(expI(SHM + n + '_Ldvn/ImageServer'), { min: 8, op: .42, k: 1 })), new Hluk()])],
     ]]
   ];
   const ALL = DEF.flatMap(g => g[1]), on = store.get('urad', {}), live = {}, opened = {};
-  for (const [n, z, e] of [['urad', 401], ['uradh', 401], ['uradk', 406], ['uradp', 406], ['uradv', 407]]) { map.createPane(n).style.zIndex = z; map.getPane(n).style.pointerEvents = 'none' } map.getPane('uradh').style.opacity = .6;
+  for (const [n, z, e] of [['urad', 401], ['uradh', 401], ['uradk', 406], ['uradp', 406], ['uradv', 407], ['uradx', 412]]) { map.createPane(n).style.zIndex = z; map.getPane(n).style.pointerEvents = 'none' } map.getPane('uradh').style.opacity = .42;
   function set(k, v) {
     const d = ALL.find(x => x[0] === k); if (!d) return; v ? on[k] = 1 : delete on[k]; store.set('urad', on);
     if (v && !live[k]) (live[k] = d[4]()).addTo(map); else if (!v && live[k]) { live[k].remove(); delete live[k] }
@@ -568,8 +571,10 @@ window.Urad = function (X) {
       'letiště a hřbitov': async () => { const [l, h] = await Promise.all([q(ZAB + '/125', 1500, { outFields: '*' }), q(ZAB + '/116', 100, { returnCountOnly: true })]), o = []; if (l.length) o.push(['info', 'Letiště do 1,5 km', esc(A(l)[0].nazev || A(l)[0].jmeno || 'Výšku staveb může omezovat ochranné pásmo.')]); if (h) o.push(['info', 'Hřbitov do 100 m', 'Kolem hřbitova může platit ochranné pásmo.']); return o },
     };
   }
+  const hornina = (la, lo) => at(GEO + 'Geologie/geologicka_mapa50/MapServer/2', la, lo, 0, { outFields: 'hor_karto,hor_typ' }).then(f => { const a = A(f)[0]; if (!a) return ''; const t = String(a.hor_karto || '').replace(/<[^>]+>/g, '').trim(), y = String(a.hor_typ || '').trim(); return t + (y ? ` (${y})` : '') }, () => '');
+  const radon = (la, lo) => at(GEO + 'Geohazardy/radon50/MapServer/1', la, lo, 0, { outFields: 'radon_popis' }).then(f => String(A(f)[0]?.radon_popis || ''), () => '');
   const base = (la, lo) => Promise.all([
-    at(RUI + '/5', la, lo, 0, { outFields: 'id,cisloparcely,vymeraparcely,druhpozemkukod,druhcislovanikod' }), at(RUI + '/7', la, lo, 0, { outFields: 'kod,nazev' }), at(RUI + '/12', la, lo, 0, { outFields: 'kod,nazev' }), at(RUI + '/28', la, lo, 0, { outFields: 'nazev' }).catch(() => [])
+    at(RUI + '/5', la, lo, 0, { outFields: 'id,cisloparcely,vymeraparcely,druhpozemkukod,druhcislovanikod' }), at(RUI + '/7', la, lo, 0, { outFields: 'kod,nazev' }), at(RUI + '/12', la, lo, 0, { outFields: 'kod,nazev' }), at(RUI + '/28', la, lo, 0, { outFields: 'nazev' }).catch(() => []), hornina(la, lo).then(h => [{ attributes: { t: h } }])
   ]).then(r => r.map(f => A(f)[0]));
   const ngup = o => 'https://uzemniplanovani.gov.cz/dokumenty-obci?' + new URLSearchParams({ p_p_id: 'ngup_tpd_v2_INSTANCE_vwhg', p_p_lifecycle: 0, p_p_state: 'normal', p_p_mode: 'view', _ngup_tpd_v2_INSTANCE_vwhg_territoryCode: o.kod, _ngup_tpd_v2_INSTANCE_vwhg_territoryParamName: 'codeMunicipality', _ngup_tpd_v2_INSTANCE_vwhg_searchTerms: o.nazev });
   const lnk = (u, t) => `<a class="btn" href="${esc(u)}" target="_blank" rel="noopener">${t}${ic('out')}</a>`;
@@ -583,14 +588,14 @@ window.Urad = function (X) {
     return st;
   }
   function html(st) {
-    const [p, ku, ob, bp] = st.base || [], rows = Object.values(st.res).flat().sort((a, b) => RANK[a[0]] - RANK[b[0]]), ok = st.names.filter(n => st.res[n] && !st.res[n].length), busy = st.left > 0;
+    const [p, ku, ob, bp, ho] = st.base || [], rows = Object.values(st.res).flat().sort((a, b) => RANK[a[0]] - RANK[b[0]]), ok = st.names.filter(n => st.res[n] && !st.res[n].length), busy = st.left > 0;
     const allErr = !busy && st.err.length === st.names.length && !st.base; if (allErr) return '<div class="note"><b>Úřední mapy se nepodařilo načíst.</b> Zkontrolujte připojení. V náhledu v chatu tato část nefunguje, otevřete Hnízdo na webu nebo v počítači.</div>';
     const n = rows.filter(r => r[0] !== 'info').length, t = ob && TOWNS().filter(t => t[0] === ob.nazev).sort((a, b) => Math.hypot(a[1] - st.la, a[2] - st.lo) - Math.hypot(b[1] - st.la, b[2] - st.lo))[0];
     return `<p class="usum${busy ? ' busy' : ''}">${busy ? `Prověřuji úřední mapy, hotovo ${st.names.length + 1 - st.left} z ${st.names.length + 1}` : n ? `${X.plur(n, 'věc', 'věci', 'věcí')}, na které si dát pozor` : 'Žádné vážné omezení jsme nenašli'}</p>
       ${rows.length ? `<ul class="ures">${rows.map(r => `<li class="u-${r[0]}"><b>${r[1]}</b>${r[2] ? `<span>${r[2]}</span>` : ''}</li>`).join('')}</ul>` : ''}
       ${ok.length ? `<p class="uok">${ic('check')}<span><b>Bez nálezu:</b> ${ok.join(', ')}.</span></p>` : ''}
       ${!busy && st.err.length ? `<p class="h2n">Neodpověděly mapy: ${st.err.join(', ')}. Zkuste to za chvíli znovu.</p>` : ''}
-      ${p ? `<table class="kv"><tr><td>Parcela v tomto bodě</td><td>${p.druhcislovanikod === 1 ? 'st. ' : ''}${esc(p.cisloparcely)}, k. ú. ${esc(ku?.nazev || '')}</td></tr><tr><td>Výměra parcely</td><td>${nf.format(p.vymeraparcely || 0)} m²</td></tr><tr><td>Druh pozemku</td><td>${DRUH[p.druhpozemkukod] || 'neuveden'}</td></tr>${bp ? `<tr><td>Bonita půdy</td><td><a href="https://bpej.vumop.cz/${esc(bp.nazev)}" target="_blank" rel="noopener">BPEJ ${esc(bp.nazev)}</a></td></tr>` : ''}</table>` : st.base && !p ? '<p class="h2n">V tomto bodě katastr nemá digitální parcelu.</p>' : ''}
+      ${p ? `<table class="kv"><tr><td>Parcela v tomto bodě</td><td>${p.druhcislovanikod === 1 ? 'st. ' : ''}${esc(p.cisloparcely)}, k. ú. ${esc(ku?.nazev || '')}</td></tr><tr><td>Výměra parcely</td><td>${nf.format(p.vymeraparcely || 0)} m²</td></tr><tr><td>Druh pozemku</td><td>${DRUH[p.druhpozemkukod] || 'neuveden'}</td></tr>${bp ? `<tr><td>Bonita půdy</td><td><a href="https://bpej.vumop.cz/${esc(bp.nazev)}" target="_blank" rel="noopener">BPEJ ${esc(bp.nazev)}</a></td></tr>` : ''}${ho && ho.t ? `<tr><td>Hornina v podloží</td><td>${esc(ho.t)}</td></tr>` : ''}</table>` : st.base && !p ? '<p class="h2n">V tomto bodě katastr nemá digitální parcelu.</p>' : ''}
       <div class="ulinks">${p ? lnk(`https://nahlizenidokn.cuzk.gov.cz/ZobrazObjekt.aspx?typ=parcela&id=${p.id}`, 'Vlastník a břemena v katastru') : ''}${ob ? lnk(ngup(ob), 'Územní plán obce ' + esc(ob.nazev)) : ''}<button class="btn" type="button" data-umap="${st.la},${st.lo}">Parcely${t && upKraj(t[5]) ? ' a územní plán' : ''} v mapě</button></div>
       <p class="h2n">Platí pro bod na mapě, ne pro celý pozemek, a nenahrazuje vyjádření úřadů. Poloha sítí je orientační a některé v mapě chybí, závazné vyjádření dá zdarma jejich správce. Věcná břemena, zástavy a právo na příjezd ověřte na listu vlastnictví.</p>`;
   }
@@ -599,5 +604,48 @@ window.Urad = function (X) {
     const b = e.target.closest && e.target.closest('[data-umap]'); if (!b) return; const [la, lo] = b.dataset.umap.split(',').map(Number), t = TOWNS().reduce((m, t) => { const d = (t[1] - la) ** 2 + ((t[2] - lo) * .65) ** 2; return d < m[0] ? [d, t] : m }, [9, null])[1];
     X.toMap(la, lo, 17.25); set('kat', true); if (t && upKraj(t[5])) set('up', true); X.panel();
   });
-  return { panel, set, mount, refresh: () => Object.values(live).forEach(l => l.refresh && l.refresh()) };
+
+  /* ---------- výběr parcel klepnutím do mapy ---------- */
+  const PB = document.getElementById('bParc'), PE = document.getElementById('parc'), sel = []; let act = null, mode = false, rada = 0; const kuN = {};
+  const cpt = a => `${a.druhcislovanikod === 1 ? 'st. ' : ''}${a.cisloparcely}`, parcOn = () => mode || !!on.kat;
+  function parcMode(v) {
+    if (v) { set('kat', true); X.panel(); if (map.getZoom() < 16) X.toast('Přibližte mapu, až uvidíte hranice parcel, a klepněte na parcelu'); else X.toast('Klepněte na parcelu, další klepnutí přidá další') }
+    mode = v; PB.classList.toggle('on', v); PB.setAttribute('aria-pressed', v); map.getContainer().classList.toggle('vyber', v); if (!v) { sel.forEach(s => s.g.remove()); sel.length = 0; act = null; parcDraw() }
+  }
+  const styl = s => ({ pane: 'uradx', interactive: false, color: s === act ? '#0b5fff' : '#3d7dff', weight: s === act ? 3.5 : 2.2, fillColor: '#3d7dff', fillOpacity: s === act ? .32 : .2 });
+  const zrus = s => { s.g.remove(); sel.splice(sel.indexOf(s), 1); if (act === s) act = sel[sel.length - 1] || null };
+  async function parcTap(la, lo) {
+    const my = ++rada, h = sel.find(s => inPoly(la, lo, s.r)); if (h) { zrus(h); return parcDraw() }
+    PE.classList.add('busy'); let f;
+    try { f = await at(RUI + '/5', la, lo, 0, { returnGeometry: true, geometryPrecision: 7, outFields: 'id,cisloparcely,vymeraparcely,druhpozemkukod,druhcislovanikod,katastralniuzemi' }) } catch (e) { PE.classList.remove('busy'); return X.toast('Katastr teď neodpovídá, zkuste to za chvíli') }
+    PE.classList.remove('busy'); if (!f[0]) return X.toast('Tady katastr nemá digitální parcelu'); const a = f[0].attributes; if (sel.some(s => s.a.id === a.id)) return;
+    const s = { a, la, lo, r: f[0].geometry.rings }; s.g = L.polygon(s.r.map(q => q.map(c => [c[1], c[0]])), styl(s)).addTo(map); sel.push(s); act = s; if (!mode) { mode = true; PB.classList.add('on'); PB.setAttribute('aria-pressed', true) }
+    parcDraw();
+    if (my === rada) { const b = PE.getBoundingClientRect(), m = map.getContainer().getBoundingClientRect(), y = map.latLngToContainerPoint([la, lo]).y; if (b.width > m.width * .8 && y > b.top - m.top - 30) map.panBy([0, y - (b.top - m.top) / 2]) }
+    kuN[a.katastralniuzemi] ||= at(RUI + '/7', la, lo, 0, { outFields: 'nazev' }).then(x => A(x)[0]?.nazev || '', () => { delete kuN[a.katastralniuzemi]; return '' });
+    const [ku, d, ho, ra] = await Promise.all([kuN[a.katastralniuzemi], a.druhpozemkukod === 13 ? at(RUI + '/3', la, lo, 0, { outFields: 'cisladomovni,pocetpodlazi,zastavenaplocha' }).then(x => A(x)[0], () => null) : null, hornina(la, lo), radon(la, lo)]);
+    Object.assign(s, { ku, d, ho, ra }); parcDraw();
+  }
+  function parcDraw() {
+    PE.classList.toggle('on', sel.length > 0); sel.forEach(s => s.g.setStyle(styl(s))); if (!sel.length) return PE.innerHTML = '';
+    const sum = sel.reduce((a, s) => a + (s.a.vymeraparcely || 0), 0), m2 = v => nf.format(v || 0) + ' m²', y = PE.querySelector('.pl')?.scrollTop || 0;
+    PE.innerHTML = `<div class="ph"><div><b>${sel.length === 1 ? 'Vybraná parcela' : X.plur(sel.length, 'parcela', 'parcely', 'parcel')}</b><span>${sel.length === 1 ? 'Klepnutím do mapy přidáte další' : 'Celkem ' + m2(sum)}</span></div><button type="button" data-p="konec" aria-label="Zrušit výběr parcel">${ic('x')}</button></div>
+      <ul class="pl">${sel.map((s, i) => `<li class="${s === act ? 'act' : ''}"><div class="pr"><button type="button" class="pn" data-p="akt" data-i="${i}" aria-expanded="${s === act}"><b>${esc(cpt(s.a))}</b><span>${DRUH[s.a.druhpozemkukod] || 'druh neuveden'}</span><em>${m2(s.a.vymeraparcely)}</em></button><button type="button" class="px" data-p="pryc" data-i="${i}" aria-label="Odebrat parcelu ${esc(cpt(s.a))}">${ic('x')}</button></div>
+        ${s === act ? `<div class="pd">${[s.ku && 'K. ú. ' + esc(s.ku), s.d && s.d.cisladomovni && `Dům č. p. ${esc(s.d.cisladomovni)}${s.d.pocetpodlazi ? `, podlaží: ${s.d.pocetpodlazi}` : ''}`, s.ho && 'Podloží: ' + esc(s.ho), s.ra && 'Radonový index: ' + esc(s.ra)].filter(Boolean).map(t => `<p>${t}</p>`).join('')}<div class="pb"><a class="btn" href="https://nahlizenidokn.cuzk.gov.cz/ZobrazObjekt.aspx?typ=parcela&id=${s.a.id}" target="_blank" rel="noopener">Vlastník${ic('out')}</a><button type="button" class="btn" data-p="prov">Prověřit místo</button></div></div>` : ''}</li>`).join('')}</ul>
+      <button type="button" class="pc" data-p="kopie">Zkopírovat seznam parcel</button>`;
+    const l = PE.querySelector('.pl'), li = l.querySelector('.act'); l.scrollTop = y;
+    if (li) { const o = li.offsetTop - l.offsetTop; if (o + li.offsetHeight > l.scrollTop + l.clientHeight || o < l.scrollTop) l.scrollTop = Math.min(o, l.scrollHeight - l.clientHeight) }
+  }
+  if (PB && PE) {
+    PB.onclick = () => { X.stop(); parcMode(!mode) }; L.DomEvent.disableClickPropagation(PE); L.DomEvent.disableScrollPropagation(PE);
+    PE.addEventListener('click', e => {
+      const b = e.target.closest('[data-p]'); if (!b) return; const s = sel[+b.dataset.i], p = b.dataset.p;
+      if (p === 'konec') return parcMode(false); if (p === 'akt') { act = act === s ? null : s; return parcDraw() } if (p === 'pryc') { zrus(s); return parcDraw() } if (p === 'prov') return X.probe(act.la, act.lo);
+      const t = sel.map(s => `parc. č. ${cpt(s.a)}${s.ku ? ', k. ú. ' + s.ku : ''}, ${DRUH[s.a.druhpozemkukod] || ''}, ${nf.format(s.a.vymeraparcely || 0)} m²`).join('\n') + (sel.length > 1 ? `\nCelkem ${nf.format(sel.reduce((a, s) => a + (s.a.vymeraparcely || 0), 0))} m²` : '');
+      (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => X.toast('Seznam parcel je zkopírovaný'), () => X.toast('Prohlížeč nedovolil kopírování'));
+    });
+    map.on('click', e => { if (!parcOn() || X.busy()) return; if (map.getZoom() < 16) { if (mode) map.setView(e.latlng, 17); return } parcTap(e.latlng.lat, e.latlng.lng) });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && mode && !document.querySelector('.modal.open,.drawer.open,.dd.open')) parcMode(false) });
+  }
+  return { panel, set, mount, parcOff: () => mode && parcMode(false), refresh: () => Object.values(live).forEach(l => l.refresh && l.refresh()) };
 };

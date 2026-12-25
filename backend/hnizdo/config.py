@@ -26,7 +26,7 @@ def env(k, d=None):
 DB_PATH = Path(env("HNIZDO_DB", str(ROOT / "backend" / "data" / "hnizdo.sqlite")))
 WEB_DIR = ROOT / "web"
 OBCE_CSV = ROOT / "backend" / "mapdata" / "obce.csv"   # součást aplikace, ne uživatelská data
-VERSION = "16"
+VERSION = "17"
 # hotová databáze z GitHubu, kterou si aplikace na PC převezme při spuštění („ne“ = nepoužívat)
 SHARED_DB = env("HNIZDO_SHARED_DB", "https://github.com/zapek666/Hnizdo/releases/download/databaze/hnizdo.sqlite.gz")
 if SHARED_DB == "ne" or os.environ.get("GITHUB_ACTIONS"):

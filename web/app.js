@@ -449,7 +449,7 @@ function initMap() {
   $('#zIn').onclick = () => map.zoomIn(); $('#zOut').onclick = () => map.zoomOut(); $('#zCz').onclick = () => map.fitBounds(CZB);
   renderLegend();
   try {
-    UR = window.Urad && Urad({ map, esc, nf, ic, store, norm, toast, plur, dop: () => DOP, TOWNS: () => TOWNS, sat: () => baseMode === 'sat', panel: renderLayerCtl, toMap: (la, lo, z) => {
+    UR = window.Urad && Urad({ map, esc, nf, ic, store, norm, toast, plur, dop: () => DOP, TOWNS: () => TOWNS, sat: () => baseMode === 'sat', panel: renderLayerCtl, busy: () => probing || drawing || Date.now() - drawEnd < 400, probe: (la, lo) => openProbe(la, lo), stop: () => { if (drawing) setupDraw.setMode(false); if (probing) setupProbe.mode(false); hidePeek(); $('#layers').classList.remove('open') }, toMap: (la, lo, z) => {
       closeAll(); if (!docked()) { closeDetail(); setTimeout(() => { setView('map'); go() }, 80) } else go();
       function go() { const over = detId && $('#main').dataset.view === 'map' && docked() ? $('#listPane').offsetWidth : 0; map.setView([la, lo], z, { animate: false }); if (over) map.panBy([-over / 2, 0], { animate: false }); markProbe(la, lo) }
     } });
@@ -842,21 +842,22 @@ const fmtKm = d => d == null ? 'více než 25 km' : d < 1 ? Math.round(d * 1000 
 
 /* ---------- kreslení oblasti ---------- */
 /* „Prověřit místo“: klepnutí kamkoli do mapy ukáže, co o něm vědí úřední mapy */
-let probing = false, probeMk = null;
+let probing = false, probeMk = null, drawEnd = 0;
 function markProbe(la, lo) { probeMk && probeMk.remove(); probeMk = L.circleMarker([la, lo], { pane: 'markerPane', radius: 9, color: '#fff', weight: 3, fillColor: '#16232e', fillOpacity: 1, interactive: false }).addTo(map) }
+function openProbe(lat, lng) { markProbe(lat, lng); $('#listBox').className = 'mbox'; $('#listBox').innerHTML = `${mhead('Prověrka místa')}<div class="mbody"><div id="urBox"></div></div>`; openModal('#mList'); UR.mount($('#urBox'), lat, lng) }
 function setupProbe() {
   const h = $('#hint'), txt = h.textContent;
   const mode = on => { probing = on; $('#bProbe').classList.toggle('on', on); $('#bProbe').setAttribute('aria-pressed', on); h.textContent = on ? 'Klepněte na místo, které chcete prověřit' : txt; h.classList.toggle('on', on); map.getContainer().style.cursor = on ? 'crosshair' : ''; if (on) { hidePeek(); $('#layers').classList.remove('open') } };
   setupProbe.mode = mode;
-  if (!UR) { $('#bProbe').hidden = true; return }
+  if (!UR) { $('#bProbe').hidden = $('#bParc').hidden = true; return }
   $('#bProbe').onclick = () => { if (drawing) setupDraw.setMode(false); if (probeMk) { probeMk.remove(); probeMk = null } mode(!probing) };
-  map.on('click', e => { if (!probing) return; mode(false); const { lat, lng } = e.latlng; markProbe(lat, lng); $('#listBox').className = 'mbox'; $('#listBox').innerHTML = `${mhead('Prověrka místa')}<div class="mbody"><div id="urBox"></div></div>`; openModal('#mList'); UR.mount($('#urBox'), lat, lng) });
+  map.on('click', e => { if (!probing) return; drawEnd = Date.now(); mode(false); openProbe(e.latlng.lat, e.latlng.lng) });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && probing) mode(false) });
 }
 function setupDraw() {
   const el = map.getContainer(); let pts = null, line = null;
   const setMode = on => {
-    drawing = on; $('#bDraw').classList.toggle('on', on); $('#hint').classList.toggle('on', on);
+    if (drawing && !on) drawEnd = Date.now(); drawing = on; $('#bDraw').classList.toggle('on', on); $('#hint').classList.toggle('on', on);
     $('#drawLbl').textContent = on ? 'Zrušit' : polys.length ? 'Přidat oblast' : isMob() ? 'Zakreslit' : 'Zakreslit oblast'; if (on) { hidePeek(); $('#layers').classList.remove('open') }
     el.style.cursor = on ? 'crosshair' : ''; el.style.touchAction = on ? 'none' : '';
     if (on) { map.dragging.disable(); map.doubleClickZoom.disable(); map.boxZoom.disable() } else { map.dragging.enable(); map.doubleClickZoom.enable(); map.boxZoom.enable() }
