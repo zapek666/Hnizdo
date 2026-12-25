@@ -15,8 +15,19 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("hnizdo")
 
 
+def _port_used(port):
+    import socket
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
 def serve():
     import uvicorn
+    port = int(config.env("HNIZDO_PORT", "8000"))
+    if _port_used(port):
+        print(f"\n  Na adrese http://localhost:{port} už běží jiné (nejspíš starší) Hnízdo.\n  Zavřete jeho černé okno, nebo restartujte počítač, a spusťte tento soubor znovu.\n")
+        sys.exit(1)
     from apscheduler.schedulers.background import BackgroundScheduler
     from . import pipeline, report
     sch = BackgroundScheduler(timezone=config.TZ)
@@ -33,9 +44,8 @@ def serve():
     landuse.ensure_async()          # průmyslové a zemědělské areály, lomy, skládky, ČOV
     water.ensure_async()            # řeky, potoky, rybníky
     roads.ensure_async()            # silnice I.–III. třídy
-    port = int(config.env("HNIZDO_PORT", "8000"))
     if config.env("HNIZDO_OPEN_BROWSER") == "1":
-        threading.Thread(target=lambda: (time.sleep(2.5), webbrowser.open(f"http://localhost:{port}")), daemon=True).start()
+        threading.Thread(target=lambda: (time.sleep(2.5), webbrowser.open(f"http://localhost:{port}/?verze={config.VERSION}")), daemon=True).start()
     print(f"\n  Hnízdo běží na http://localhost:{port}  (ukončíte zavřením tohoto okna nebo Ctrl+C)\n")
     uvicorn.run(api.app, host=config.env("HNIZDO_HOST", "127.0.0.1"), port=port, log_level="warning")
 

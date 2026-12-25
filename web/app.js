@@ -1318,7 +1318,7 @@ async function openSettings(tab) {
   $('#listBox').innerHTML = `<form class="mform" id="setForm">${mhead('Nastavení')}<div class="setw">
   <nav class="snav" aria-label="Části nastavení">${TABS.map(([k, n]) => `<button type="button" data-st="${k}">${n}</button>`).join('')}</nav>
   <div class="mbody">
-  <div class="spane" data-p="stav"><div class="note"><b>${plur(h.count || 0, 'nemovitost', 'nemovitosti', 'nemovitostí')} v databázi.</b> ${h.status?.running ? `Právě se stahuje: ${esc(actTxt(h.status))}.` : S ? 'Stahuje GitHub sám každé 4 hodiny.' : 'Stahování se spustí samo podle intervalu.'}</div>
+  <div class="spane" data-p="stav"><div class="note"><b>${plur(h.count || 0, 'nemovitost', 'nemovitosti', 'nemovitostí')} v databázi.</b> ${h.status?.running ? `Právě se stahuje: ${esc(actTxt(h.status))}.` : S ? 'Stahuje GitHub sám každé 4 hodiny.' : 'Stahování se spustí samo podle intervalu.'}${h.version ? ` Verze aplikace ${esc(h.version)}.` : ''}</div>
     <div class="srv">${Object.keys(T.src).map(srvRow).join('')}</div>
     <div><button class="btn" type="button" id="bScrape"${h.status?.running ? ' disabled' : ''}>${h.status?.running ? 'Stahování běží' : 'Stáhnout nové inzeráty teď'}</button></div></div>
   <div class="spane" data-p="co"><h3>Nemovitosti</h3><div class="cgrid">${chk('categories', T.cat, st.categories || [])}${chk('offers', { prodej: 'Prodej', pronajem: 'Pronájem' }, st.offers || [])}</div>

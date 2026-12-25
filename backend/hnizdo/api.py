@@ -19,7 +19,7 @@ _cache = {}
 def health():
     with db.tx() as c:
         n = c.execute("SELECT COUNT(DISTINCT grp) FROM ads WHERE active=1").fetchone()[0]
-    return {"ok": True, "sources": db.last_runs(), "smtp": bool(config.SMTP_HOST), "status": pipeline.STATUS, "count": n, "mail": db.meta_get("mail"),
+    return {"ok": True, "version": config.VERSION, "sources": db.last_runs(), "smtp": bool(config.SMTP_HOST), "status": pipeline.STATUS, "count": n, "mail": db.meta_get("mail"),
             "transport": transport.info(), "water": water.info(), "landuse": landuse.info(), "roads": roads.info()}
 
 
@@ -241,4 +241,12 @@ def doprava_refresh():
     return {"started": True}
 
 
-app.mount("/", StaticFiles(directory=str(config.WEB_DIR), html=True), name="web")
+class Web(StaticFiles):
+    """Prohlížeč se vždy zeptá, jestli se soubor nezměnil – po aktualizaci se tak neukáže stará verze."""
+    def file_response(self, *a, **k):
+        r = super().file_response(*a, **k)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
+app.mount("/", Web(directory=str(config.WEB_DIR), html=True), name="web")

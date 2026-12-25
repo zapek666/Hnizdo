@@ -25,7 +25,8 @@ def env(k, d=None):
 
 DB_PATH = Path(env("HNIZDO_DB", str(ROOT / "backend" / "data" / "hnizdo.sqlite")))
 WEB_DIR = ROOT / "web"
-OBCE_CSV = ROOT / "backend" / "data" / "obce.csv"
+OBCE_CSV = ROOT / "backend" / "mapdata" / "obce.csv"   # součást aplikace, ne uživatelská data
+VERSION = "6"
 
 # Co stahovat: kategorie dum, pozemek, chata, byt; nabídky prodej, pronajem
 CATEGORIES = [c.strip() for c in env("HNIZDO_CATEGORIES", "dum,pozemek,chata").split(",") if c.strip()]
