@@ -7,13 +7,13 @@ Pro každý inzerát (km, zaokrouhleno; None = dál než 3 km; klíč chybí = d
   drail železniční trať                                            – transport
   dhwy  dálnice nebo silnice pro motorová vozidla                  – transport
   dr1   silnice I. třídy                                           – roads"""
-import json, math, threading
-from . import landuse, transport, roads, mapfiles
+import json, math, threading, time
+from . import db, landuse, transport, roads, mapfiles, money
 
 CELL = 0.05
 MAXKM = 3.0
 _lock = threading.Lock()
-_state = {"ver": None, "grid": None, "cache": {}}
+_state = {"ver": None, "checked": 0, "grid": None, "cache": {}, "new": {}}
 
 
 def _cells(bb):
@@ -26,7 +26,7 @@ def _version():
     v = []
     for p in (mapfiles.resolve(landuse.FILE), transport.path(), mapfiles.resolve(roads.FILE)):
         try:
-            v.append(f"{p}:{p.stat().st_mtime}")
+            v.append(f"{p.name}:{p.stat().st_size}")       # stejná data = stejná verze i na jiném počítači
         except (OSError, AttributeError):
             v.append("-")
     return "|".join(v)
@@ -87,15 +87,57 @@ def _inside(lat, lon, c):
     return ins
 
 
-def distances(lat, lon):
+def _check():
+    """Při změně mapových dat začít znovu; dřív spočítané hodnoty se načtou z databáze. (volat se zámkem)"""
+    if _state["ver"] and time.time() - _state["checked"] < 5:
+        return
+    ver = _version(); _state["checked"] = time.time()
+    if ver != _state["ver"]:
+        _state.update(ver=ver, grid=None, new={}, cache=_stored(ver))
+
+
+def _stored(ver):
+    with db.tx() as c:
+        return {r[0]: json.loads(r[1]) for r in c.execute("SELECT k, v FROM geo WHERE ver=?", (ver,))}
+
+
+def reload():
+    """Po převzetí databáze z GitHubu načíst i hodnoty spočítané tam."""
     with _lock:
-        ver = _version()
-        if ver != _state["ver"]:
-            _state.update(ver=ver, grid=_build(), cache={})
-        key = (round(lat, 4), round(lon, 4))
+        _state.update(ver=None)
+
+
+def save():
+    with _lock:
+        new, ver = _state["new"], _state["ver"]
+        _state["new"] = {}
+    if new:
+        with db.tx() as c:
+            c.execute("DELETE FROM geo WHERE ver<>?", (ver,))
+            c.executemany("INSERT OR REPLACE INTO geo VALUES(?,?,?)", [(k, ver, json.dumps(v)) for k, v in new.items()])
+
+
+def in_cz(lat, lon):
+    key = f"cz:{lat:.3f},{lon:.3f}"
+    with _lock:
+        _check()
+        hit = _state["cache"].get(key)
+    if hit is None:
+        hit = money.in_cz(lat, lon)
+        with _lock:
+            _state["cache"][key] = _state["new"][key] = hit
+    return hit
+
+
+def distances(lat, lon):
+    key = f"{lat:.4f},{lon:.4f}"
+    with _lock:
+        _check()
         hit = _state["cache"].get(key)
         if hit is not None:
             return hit
+        if _state["grid"] is None:
+            _state["grid"] = _build()
         grid, have = _state["grid"]
     cos = math.cos(math.radians(lat))
     best = {k: MAXKM + 1 for k in have}
@@ -120,5 +162,5 @@ def distances(lat, lon):
                     best[k] = dd
     out = {k: (round(v, 2) if v <= MAXKM else None) for k, v in best.items()}
     with _lock:
-        _state["cache"][key] = out
+        _state["cache"][key] = _state["new"][key] = out
     return out

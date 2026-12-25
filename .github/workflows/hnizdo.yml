@@ -178,19 +178,19 @@ jobs:
           if [ -f backend/data/import-neuplny.txt ] && [ "$MODE" = full ]; then echo "Prvotní import ještě není kompletní ($(cat backend/data/import-neuplny.txt)) – reporty se pošlou až po jeho dokončení"; exit 0; fi
           if [ -n "$SMTP_HOST" ] && [ -n "$MAIL_TO" ]; then python -m hnizdo report ${{ env.MODE == 'report' && '--force' || '' }}; else echo "SMTP není nastavené (Secrets) – reporty se neposílají"; fi
 
-      - name: Uložit databázi
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: backend/data/hnizdo.sqlite
-          key: hnizdo-db-${{ github.run_id }}
-
       - name: Databáze pro aplikaci na PC
         if: always()
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash tools/databaze.sh
+
+      - name: Uložit databázi
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: backend/data/hnizdo.sqlite
+          key: hnizdo-db-${{ github.run_id }}
 
       - name: Smazat zpracované ruční importy
         run: |

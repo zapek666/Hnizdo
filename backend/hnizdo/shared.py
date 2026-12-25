@@ -3,13 +3,15 @@
 Sdílejí se jen inzeráty a historie cen. Uložená hledání, e-maily a další osobní údaje v souboru nejsou."""
 import datetime as dt, gzip, logging, shutil, sqlite3, tempfile
 from pathlib import Path
-from . import config, db
+from . import config, db, nearby
 
 log = logging.getLogger("hnizdo")
 COLS = "key,source,source_id,url,grp,offer,cat,price,lat,lon,area,land,town,data,first_seen,last_seen,active,detail_done"
 
 
 def dump(out):
+    from . import pipeline
+    pipeline.items(short=True)          # spočítat vzdálenosti, ať je PC nemusí počítat znovu
     out = Path(out); raw = out.with_suffix(".tmp"); raw.unlink(missing_ok=True)
     with db.tx() as c:
         c.commit()
@@ -17,6 +19,7 @@ def dump(out):
         try:
             c.execute(f"CREATE TABLE o.ads AS SELECT {COLS} FROM ads WHERE active=1")
             c.execute("CREATE TABLE o.price_hist AS SELECT * FROM price_hist WHERE key IN (SELECT key FROM o.ads)")
+            c.execute("CREATE TABLE o.geo AS SELECT * FROM geo")
             n = c.execute("SELECT COUNT(*) FROM o.ads").fetchone()[0]
             c.commit()
         finally:
@@ -41,6 +44,8 @@ def merge(raw):
                 ON CONFLICT(key) DO UPDATE SET {sets}, first_seen=min(first_seen, excluded.first_seen)
                 WHERE excluded.last_seen > ads.last_seen""")
             c.execute("INSERT OR IGNORE INTO price_hist(key,day,price) SELECT key,day,price FROM g.price_hist")
+            if c.execute("SELECT 1 FROM g.sqlite_master WHERE name='geo'").fetchone():
+                c.execute("INSERT OR REPLACE INTO geo(k,ver,v) SELECT k,ver,v FROM g.geo")
             c.execute("DELETE FROM skipped WHERE key IN (SELECT key FROM g.ads)")
             n = c.execute("SELECT COUNT(*) FROM ads").fetchone()[0] - before
             c.commit()
@@ -73,6 +78,7 @@ def pull(status=None):
             with gzip.open(gz, "rb") as g, open(raw, "wb") as f:
                 shutil.copyfileobj(g, f)
             n = merge(raw)
+        nearby.reload()
         db.meta_set("github_db", {"etag": etag, "date": db.now(), "new": n})
         log.info("GitHub: převzato %s nových inzerátů", n)
         return n

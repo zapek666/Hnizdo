@@ -223,7 +223,6 @@ def scrape_all():
     return tot
 
 
-_CZ = {}
 DESC_SHORT = 400      # ve výpisu jen začátek popisu (pro fulltext), celý popis přes /api/listing/<id>
 
 
@@ -243,10 +242,7 @@ def items(offer=None, grp=None, short=False):
             continue
         d0 = rs[0]["d"]
         if d0.get("lat") and not d0.get("approx"):
-            k = (round(d0["lat"], 3), round(d0["lon"], 3))
-            if k not in _CZ:
-                _CZ[k] = money.in_cz(d0["lat"], d0["lon"])
-            if not _CZ[k]:
+            if not nearby.in_cz(d0["lat"], d0["lon"]):
                 continue      # zahraniční inzerát uložený starší verzí
         richest = max(rs, key=lambda r: len(r["d"]))
         it = dict(richest["d"])
@@ -271,4 +267,5 @@ def items(offer=None, grp=None, short=False):
                 it["desc"], it["descMore"] = it["desc"][:DESC_SHORT], 1
             it = {k: v for k, v in it.items() if v not in (None, "", [], {})}
         out.append(it)
+    nearby.save()
     return out
