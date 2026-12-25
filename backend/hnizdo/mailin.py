@@ -151,10 +151,11 @@ def _body(msg):
 def run():
     """Projde nové zprávy. Do záznamů (jsou na GitHubu veřejné) se píší jen počty, nikdy adresy ani obsah."""
     from .manual import _store
-    st = {"on": enabled(), "last": db.now(), "mails": 0, "ads": 0, "new": 0, "unread": 0, "error": None}
+    st = {"on": enabled(), "last": db.now(), "mails": 0, "ads": 0, "new": 0, "unread": 0, "confirm": 0, "links": 0, "offers": 0, "error": None}
     if not st["on"]:
         db.meta_set("mail", st)
         return st
+    db.migrate()
     a = account()
     seen = db.meta_get("mail_seen") or {}
     M = None
@@ -183,9 +184,17 @@ def run():
                 day = msg["Date"].datetime.date().isoformat()
             except (AttributeError, TypeError, ValueError):
                 day = dt.date.today().isoformat()
-            ads = parse(_body(msg), day)
+            body = _body(msg)
+            ads = parse(body, day)
             st["mails"] += 1
-            unread = not ads and bool(re.search(r"hl[ií]dac|nov[ée] nab[ií]d|nemovitost", str(msg.get("Subject", "")), re.I))
+            txt = str(msg.get("Subject", "")) + " " + soup(body).get_text(" ")
+            # potvrzení / aktivace hlídacího psa (bez nabídek: žádná cena ani výměra) není chyba čtení
+            offers = len(re.findall(r"\d\s*(?:Kč|m²|m2)", txt))
+            confirm = not ads and offers < 2 and bool(re.search(r"potvr[zď]|aktiv|zapnut|nastaven|založen|vytvořen|registr|vítejte", txt, re.I))
+            st["confirm"] += confirm
+            st["links"] = max(st["links"], len(re.findall(r"<a\s", body, re.I)) if not ads else 0)
+            st["offers"] = max(st["offers"], offers if not ads else 0)
+            unread = not ads and not confirm and (offers >= 2 or bool(re.search(r"hl[ií]dac|nov[ée] nab[ií]d", txt, re.I)))
             if unread:
                 st["unread"] += 1                 # zpráva hlídacího psa, ze které se nic nepřečetlo
             for ad in ads:

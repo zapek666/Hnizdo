@@ -110,6 +110,9 @@ def migrate():
             # eReality: dřív se nečetla poloha z mapky → detail načíst při příštím výskytu znovu
             c.execute("UPDATE ads SET detail_done=0 WHERE source='ereality' AND data LIKE '%\"approx\"%'")
             c.execute("PRAGMA user_version=1")
+        if c.execute("PRAGMA user_version").fetchone()[0] < 2:
+            c.execute("DELETE FROM meta WHERE k='mail_seen'")
+            c.execute("PRAGMA user_version=2")
 
 
 def ok_runs(source):

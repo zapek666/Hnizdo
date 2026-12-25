@@ -1152,7 +1152,7 @@ function dogBox(m, ago) {
   const lnk = (u, t) => `<a href="https://reality.idnes.cz/s/${u}" target="_blank" rel="noopener" style="color:var(--pine);font-weight:600">${t}</a>`;
   const st = !m ? 'Schránka se zatím nekontrolovala.' : !m.on ? 'Schránka není nastavená – vyplňte odchozí e-mail (SMTP) nebo IMAP_HOST, IMAP_USER, IMAP_PASS.'
     : m.error ? `<span style="color:var(--coral)">${esc(m.error)}</span>`
-    : `<b style="color:var(--ink)">Zapnuto</b> – schránka zkontrolována ${ago(m.last)}. ${m.lastMail ? `Poslední e-mail zpracován ${ago(m.lastMail)}, celkem uloženo ${nf.format(m.total || 0)} inzerátů.` : 'Zatím nepřišel žádný e-mail z iDNES.'}`;
+    : `<b style="color:var(--ink)">Zapnuto</b> – schránka zkontrolována ${ago(m.last)}. ${m.lastMail ? `Poslední e-mail zpracován ${ago(m.lastMail)}, celkem uloženo ${nf.format(m.total || 0)} inzerátů.` : 'Zatím nepřišel žádný e-mail z iDNES.'}${m.lastMail && !m.total ? ' (Zatím přišlo jen potvrzení, čeká se na první nabídky.)' : ''}`;
   return `<div class="note">${st}${m?.unread ? ` <span style="color:var(--coral)">Z ${m.unread} zpráv se nepodařilo přečíst inzeráty.</span>` : ''}
     <ol style="margin:6px 0 0;padding-left:18px;line-height:1.55">
       <li>Otevřete výpis iDNES: ${lnk('prodej/domy/', 'domy a chaty')}, ${lnk('prodej/pozemky/', 'pozemky')}, a zužte hledání (kraj, cena).</li>
